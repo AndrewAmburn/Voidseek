@@ -62,14 +62,37 @@ def _atoms(residue: gemmi.Residue) -> dict[str, gemmi.Atom]:
     return {a.name: a for a in candidates if not a.has_altloc() or a.altloc == chosen}
 
 
-def _read_chain(chain: gemmi.Chain, entities: dict[str, gemmi.Entity]) -> Chain | None:
+def _canonical_sequences(doc: gemmi.cif.Document) -> dict[str, str]:
+    """Read deposited parent sequences, including modified polymer residues."""
+    if not len(doc):
+        return {}
+    rows = doc[0].find("_entity_poly.", ["entity_id", "pdbx_seq_one_letter_code_can"])
+    sequences = {}
+    for row in rows:
+        sequence = "".join(gemmi.cif.as_string(row[1]).split()).upper()
+        if sequence and sequence.isascii() and sequence.isalpha():
+            sequences[gemmi.cif.as_string(row[0])] = sequence
+    return sequences
+
+
+def _read_chain(
+    chain: gemmi.Chain, entities: dict[str, gemmi.Entity], sequences: dict[str, str]
+) -> Chain | None:
     parts = defaultdict(list)
     for residue in chain:
         if residue.entity_type != gemmi.EntityType.Polymer:
             continue
         info = gemmi.find_tabulated_residue(residue.name)
         if not info.is_amino_acid() and residue.het_flag == "H":
-            continue
+            # An unfamiliar HETATM can still be part of a declared polypeptide.
+            entity = entities.get(residue.subchain)
+            if (
+                entity is None
+                or entity.polymer_type
+                not in (gemmi.PolymerType.PeptideL, gemmi.PolymerType.PeptideD)
+                or residue.label_seq is None
+            ):
+                continue
         atoms = _atoms(residue)
         if "CA" in atoms and atoms["CA"].element.name == "C":
             parts[residue.subchain].append((residue, atoms))
@@ -87,6 +110,11 @@ def _read_chain(chain: gemmi.Chain, entities: dict[str, gemmi.Entity]) -> Chain 
     sequence = (
         "".join(_letter(name.split(",")[0]) for name in entity.full_sequence) if entity else ""
     )
+    if entity and entity.name in sequences:
+        declared = sequences[entity.name]
+        if sequence and len(sequence) != len(declared):
+            raise ValueError(f"Conflicting polymer sequence lengths in chain {chain.name!r}.")
+        sequence = declared
     has_full_sequence = bool(sequence)
     if sequence:
         if any(res.label_seq is None for res, _ in observed):
@@ -153,7 +181,9 @@ def read_chains(path: str | Path, chain: str | None = None) -> list[Chain]:
         raise ValueError("Expected an uncompressed PDB or mmCIF text file.")
     try:
         # Detect the format from file contents so extensionless uploads also work.
-        structure = gemmi.read_structure(str(path), format=gemmi.CoorFormat.Detect)
+        doc = gemmi.cif.Document()
+        structure = gemmi.read_structure(str(path), format=gemmi.CoorFormat.Detect, save_doc=doc)
+        sequences = _canonical_sequences(doc)
         if structure.input_format not in (gemmi.CoorFormat.Pdb, gemmi.CoorFormat.Mmcif):
             raise ValueError("Unsupported coordinate format")
         if not len(structure):
@@ -168,7 +198,7 @@ def read_chains(path: str | Path, chain: str | None = None) -> list[Chain]:
     for raw in structure[0]:
         if chain is not None and raw.name != chain:
             continue
-        receptor = _read_chain(raw, entities)
+        receptor = _read_chain(raw, entities, sequences)
         if receptor is not None:
             chains.append(receptor)
     if not chains:

@@ -4,14 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "partner-atlas"
-version = "0.3.0"
+version = "0.3.1"
 description = "Rank protein residues for eight classes of interaction from one structure"
 readme = "README.md"
 authors = [{name = "Jason Andrew Amburn"}]
 license = {file = "LICENSE"}
 requires-python = ">=3.10"
 dependencies = [
-    "numpy>=1.26,<3", "scipy>=1.11", "gemmi>=0.6.7", "safetensors>=0.4.3",
+    "numpy>=1.26,<3", "scipy>=1.11", "gemmi>=0.7.3", "safetensors>=0.4.3",
     "torch>=2.2", "fair-esm==2.0.0"
 ]
 [project.urls]

@@ -4,7 +4,7 @@
 
 ![The TagT example in the local viewer with small-molecule contacts ranked and linked to a rotatable protein trace](docs/viewer.png)
 
-Partner Atlas is a working name. Version 0.3.0 changes the task and interfaces in this repository. The [earlier Voidseek release](https://github.com/AndrewAmburn/Voidseek/releases/tag/v0.2.0) remains available with the cavity model, pocket-center outputs and original reproduction scripts.
+Partner Atlas is a working name. The 0.3 series introduces a new task and interface. Use 0.3.1 or later for mmCIF inputs containing modified amino acids. The [earlier Voidseek release](https://github.com/AndrewAmburn/Voidseek/releases/tag/v0.2.0) remains available with the cavity model, pocket-center outputs and original reproduction scripts.
 
 ## Run the example
 
