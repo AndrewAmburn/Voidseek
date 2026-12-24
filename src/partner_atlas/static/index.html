@@ -68,6 +68,19 @@
     <noscript>Enable JavaScript to view structures or run the command-line predictor.</noscript>
 
     <div id="results" hidden>
+      <section id="chainBar" hidden aria-label="Protein chains">
+        <label class="chainChoice">Active chain <select id="activeChain"></select></label>
+        <div class="chainProgress">
+          <span id="scoredCount" role="status"></span>
+          <button id="runRemaining" type="button">Score remaining</button>
+          <button id="stopBatch" type="button" hidden>Stop after this chain</button>
+        </div>
+        <span id="chainWarnings" role="status" hidden></span>
+        <label id="contextLabel"><input type="checkbox" id="context" checked>
+          Show other chains <span class="swatch" aria-hidden="true"></span>
+        </label>
+        <span id="scopeNote">Chains scored independently</span>
+      </section>
       <div id="tasks" role="group" aria-label="Interaction partner"></div>
       <label id="mobileTask">Interaction partner <select id="taskSelect"></select></label>
 
@@ -102,9 +115,20 @@
               <h2>Chain order</h2>
               <output id="selection"></output>
             </div>
-            <canvas id="sequence" role="slider" tabindex="0" aria-label="Residue in chain order" aria-valuemin="1" aria-valuemax="1" aria-valuenow="1"></canvas>
+            <canvas id="sequence" role="slider" tabindex="0" aria-label="Residue in chain order" aria-describedby="rankPosition" aria-valuemin="1" aria-valuemax="1" aria-valuenow="1"></canvas>
             <div class="ends"><span id="first"></span><span id="last"></span></div>
           </div>
+        </section>
+
+        <section class="residueProfile" aria-label="Selected residue by partner class">
+          <div class="profileInfo">
+            <h2 id="rankResidue"></h2>
+            <p id="rankPosition"></p>
+            <p id="rankScope"></p>
+          </div>
+          <div id="partnerRanks" role="group" aria-labelledby="rankResidue"
+               aria-describedby="rankPosition rankScope rankTip"></div>
+          <p id="rankTip">Choose a rank to follow this residue.</p>
         </section>
 
         <section class="rankings" aria-label="Residue rankings">
@@ -112,7 +136,7 @@
             <h2>Ranked residues</h2>
             <label class="search">
               <svg aria-hidden="true"><use href="#i-search"/></svg>
-              <input type="search" id="search" placeholder="Find residue" autocomplete="off" aria-label="Filter by amino acid or residue number">
+              <input type="search" id="search" placeholder="e.g. Ala106" autocomplete="off" aria-label="Filter by amino acid or author residue number">
             </label>
           </div>
           <div class="scroll" id="scroll" role="region" aria-label="Residue scores" tabindex="0">
@@ -144,9 +168,14 @@
   <dialog id="chainPicker" aria-labelledby="pickTitle">
     <h2 id="pickTitle">Choose a chain</h2>
     <p id="filename"></p>
-    <p>Each chain is scored separately. The model receives only the chain you choose.</p>
+    <p>Choose which chain to display first. Each chain is scored independently.</p>
     <form method="dialog">
       <label>Protein chain <select id="whichChain"></select></label>
+      <div id="batchChoice" hidden>
+        <label><input type="checkbox" id="batchAll"><span id="batchCaption">Score all chains now</span></label>
+        <p>For repeated chains, the model can reuse sequence features. Results appear together.</p>
+      </div>
+      <p id="singleChoice">You can also start with one chain and score the rest later.</p>
       <div class="dialogActions">
         <button value="cancel">Cancel</button>
         <button value="analyze" class="primary">Run prediction</button>
@@ -154,23 +183,37 @@
     </form>
   </dialog>
   <dialog id="downloads" aria-labelledby="downloadTitle">
-    <h2 id="downloadTitle">Export results</h2>
-    <p>Data files include every residue and all eight partner classes in chain order, regardless of the current filter.</p>
+    <h2 id="downloadTitle" tabindex="-1" autofocus>Export results</h2>
+    <p>Data files include all eight partner classes and all residues in chain order. Images show the current view.</p>
+    <label id="exportLabel" hidden>Data to export <select id="exportScope">
+      <option value="one">Active chain</option>
+      <option value="all">All scored chains</option>
+    </select></label>
+    <div id="exportWarnings" hidden>
+      <p id="exportNote" role="status"></p>
+      <ul id="warningList" aria-labelledby="exportNote" tabindex="0"></ul>
+    </div>
     <button id="csv">CSV <span>Raw logits</span></button>
     <button id="json">JSON <span>Structure, model and scores</span></button>
     <button id="png">PNG <span>Current structure view</span></button>
     <form class="dialogActions" method="dialog"><button>Close</button></form>
   </dialog>
   <dialog id="guide" aria-labelledby="guideTitle">
-    <h2 id="guideTitle">Reading a prediction</h2>
+    <h2 id="guideTitle" tabindex="-1" autofocus>Reading a prediction</h2>
     <h3>Choose an interaction partner</h3>
     <p>The model ranks possible contact residues for each partner class separately. A high rank alone cannot establish whether the protein binds that partner. The logits have no shared probability scale across classes.</p>
     <h3>Locate a residue</h3>
     <p>The trace joins neighboring Cα atoms up to 4.5 Å apart. Teal marks higher ranks. Gold markers show the top ranks you choose, including ties. They appear over the trace so buried residues stay visible. The white ring shows the residue you select or point to. The strip follows chain order.</p>
-    <p>The table uses the original residue numbers and insertion codes. Longer bars indicate higher ranks. A logarithmic scale makes differences near the top easier to see.</p>
+    <p>The table and search use author residue numbers and insertion codes. The selected residue panel shows its sequence position when available. Observed positions count only residues with coordinates. Gaps can make these numbers differ.</p>
+    <p>Longer bars indicate higher ranks. A logarithmic scale makes differences near the top easier to see.</p>
     <p>Search by one-letter or three-letter code, residue number or both. Select a residue in any view. Use the arrow keys on the trace to rotate, on the strip to move along the chain or in a table row to step through ranked residues. Press Home on the trace to reset the camera.</p>
+    <h3>Follow one residue across classes</h3>
+    <p>The panel below the trace shows where your selected residue ranks among the observed residues in this chain for each partner class. Hovering previews another residue without changing the panel. Choose a rank to switch classes and keep the same residue selected. The selector above the trace goes to the highest-ranked residue instead. Ranks describe relative positions within each class and cannot establish which partner binds.</p>
     <h3>Score your own structure</h3>
-    <p>Drop a PDB or mmCIF file of up to 32 MiB. Select one protein chain of up to 2,048 sequence residues. For longer chains, use the command line. Prediction requires the ESM-2 weights on this computer. The bundled example opens without them.</p>
+    <p>Drop a PDB or mmCIF file of up to 32 MiB. Select a chain of up to 2,048 sequence residues. To process longer chains, use the command line. Prediction requires the ESM-2 weights on this computer. The bundled example opens without them.</p>
+    <h3>Inspect multiple chains</h3>
+    <p>Switch the active chain or score all remaining eligible chains. Each chain is scored in isolation. Purple traces show other protein chains in their deposited positions for visual reference only. Chains with fewer than 10 observed residues or 25 heavy atoms appear only as context. The viewer uses the first coordinate model and does not construct a biological assembly.</p>
+    <p>Ranks apply to one chain at a time. Results stay in this tab until you load a different file or reload the page. Files with more than 12,000 observed residues use single-chain views.</p>
     <form class="dialogActions" method="dialog"><button class="primary">Done</button></form>
   </dialog>
 </body>

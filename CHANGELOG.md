@@ -1,3 +1,17 @@
+# Partner Atlas 0.4.0
+
+- Review input warnings for every chain in the export dialog. Distinguish sequence positions from author residue IDs when the structure has gaps.
+- Compare a selected residue’s ranks for all eight interaction types. Switch partner classes from that panel to keep the residue selected.
+- View short protein chains as unscored context. Check warnings for missing backbone oxygen or Cβ atoms before interpreting a ranking.
+- Switch the active chain, view the surrounding chains in the file, and export one or all scored chains. Each chain is scored independently. The viewer checks that all chains use the same model, task order and score type before combining results.
+- Use **Score all** to reuse ESM-2 features within a single upload when multiple chains have identical sequence and residue mappings. Each chain keeps its own geometry.
+- Overlap CPU graph construction with inference using `partner-atlas predict --workers 3` or `Predictor.predict_many`. Predictions retain input order. The CLI streams CSV and JSON to a temporary file, then publishes the result only after all chains succeed.
+- Reuse checked ESM-2 features with `--cache-dir` or `Predictor.save_embedding`. Coordinates are processed on every call. External autocast settings no longer change precision in either network.
+- Keep deposited mmCIF sequence positions when polymer sequences are unavailable. Reject partial or ambiguous mappings to avoid silently changing residue numbers.
+- Keep keyboard selection and the 3D marker synchronized when the ranking table scrolls under a stationary pointer.
+
+The trained contact weights and eight partner classes are unchanged. Recheck results for incomplete polymer mappings or mixed-precision Python sessions. The default CLI remains serial and writes no sequence cache.
+
 # Partner Atlas 0.3.2
 
 - Clicks on overlapping residue markers follow the visible highlight. Selecting a residue and then clicking its marker keeps the same residue selected.

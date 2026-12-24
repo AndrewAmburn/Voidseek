@@ -106,6 +106,38 @@ header .frame { gap: 22px; min-height: 66px; }
 #error { color: #ffbbbc; background: #261b25; border-color: #603840; }
 #warnings { color: #ffe1a2; background: #251f14; border-color: #56452b; }
 
+#chainBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 20px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: var(--panel);
+  font-size: 12px;
+  color: var(--dim);
+}
+.chainChoice, .chainProgress, #contextLabel { display: flex; align-items: center; gap: 10px; }
+.chainChoice { color: #e1eafa; font-weight: 600; }
+#activeChain { max-width: min(54vw, 260px); color: var(--mint); font: 13px var(--mono); }
+#chainBar button, #activeChain { min-height: 32px; }
+#chainBar button { color: #d5e6f6; font-size: 12px; }
+#scoredCount { font-variant-numeric: tabular-nums; }
+#chainWarnings { color: var(--gold); overflow-wrap: anywhere; }
+#contextLabel { margin-left: auto; cursor: pointer; color: #d2c4ed; gap: 6px; }
+#contextLabel input { accent-color: #bb9aea; margin: 0; }
+.swatch { width: 20px; height: 3px; border-radius: 2px; background: #b290ea; }
+@media (max-width: 730px) {
+  #chainBar { gap: 10px 14px; }
+  #contextLabel { margin-left: 0; }
+  .chainProgress, .chainChoice { width: 100%; justify-content: space-between; }
+  .chainProgress { flex-wrap: wrap; }
+  #activeChain { font-size: 16px; }
+  #scopeNote { font-size: 11px; }
+}
+
 #tasks {
   justify-content: space-between;
   background: #0f1722;
@@ -132,6 +164,14 @@ header .frame { gap: 22px; min-height: 66px; }
   grid-template-columns: minmax(0, 1fr) clamp(395px, 32%, 500px);
   grid-template-rows: clamp(455px, calc(100dvh - 338px), 980px);
   gap: 16px;
+}
+@media (min-width: 851px) {
+  #results:has(#chainBar:not([hidden])) { --chains-height: 66px; }
+  #warnings:not([hidden]) ~ #results { --warning-height: 63px; }
+  .workspace {
+    grid-template-rows: clamp(443px, calc(100dvh - 338px - var(--chains-height, 0px) - var(--warning-height, 0px)), 980px);
+  }
+  main:has(#chainBar:not([hidden])) .source { padding-block: 18px; }
 }
 .viewer, .rankings {
   display: flex;
@@ -196,6 +236,75 @@ canvas:focus-visible { outline-offset: -3px; }
 #sequence { width: 100%; height: 34px; margin: 5px 0 1px; cursor: crosshair; }
 .ends { color: var(--dim); font: 11px var(--mono); }
 
+/* Keep the selected residue fixed while switching between the eight rankings. */
+.residueProfile {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  display: grid;
+  grid-template-columns: minmax(184px, 17%) minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 18px;
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-radius: 14px;
+  padding: 12px 16px;
+}
+.profileInfo { align-self: end; overflow-wrap: anywhere; }
+#rankResidue { font-size: 14px; }
+#rankPosition, #rankScope, #rankTip { color: var(--dim); font-size: 12px; line-height: 1.4; }
+#rankPosition { margin-top: 3px; color: #cedae8; text-wrap: balance; }
+#rankTip { align-self: start; text-wrap: balance; }
+#partnerRanks {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 6px;
+}
+#partnerRanks button {
+  flex-direction: column;
+  min-height: 64px;
+  padding: 6px 3px;
+  color: #bdcddd;
+  font-size: 12px;
+  font-weight: 500;
+  gap: 5px;
+  overflow-wrap: anywhere;
+}
+#partnerRanks strong { color: #f0f5fc; font: 600 16px/1.2 var(--mono); }
+#partnerRanks button[aria-pressed="true"] {
+  background: #153334;
+  border-color: #43847b;
+  box-shadow: inset 0 -2px var(--mint);
+}
+#partnerRanks button[aria-pressed="true"], #partnerRanks button[aria-pressed="true"] strong {
+  color: var(--mint);
+}
+@media (max-width: 1280px) {
+  #partnerRanks { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  #partnerRanks button {
+    flex-direction: row;
+    justify-content: space-between;
+    min-height: 42px;
+    padding-inline: 9px;
+    text-align: left;
+  }
+  #partnerRanks strong { font-size: 14px; flex-shrink: 0; }
+}
+@media (max-width: 985px) {
+  .residueProfile { grid-template-columns: minmax(0, 1fr); gap: 9px; padding: 12px; }
+  .profileInfo { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+  #rankPosition { margin: 0; }
+  #partnerRanks { grid-area: auto; }
+  #partnerRanks button { min-height: 44px; }
+}
+@media (max-width: 744px) {
+  #partnerRanks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 378px) {
+  #partnerRanks button { flex-direction: column; align-items: center; text-align: center; }
+}
+
 .rankHeader, .rankFooter { padding: 12px 16px; gap: 8px; }
 .rankHeader { border-bottom: 1px solid var(--rule); }
 .search { width: 144px; gap: 8px; padding: 0 9px; background: #0c131e; min-height: 32px; }
@@ -219,7 +328,7 @@ td { font-family: var(--mono); font-variant-numeric: tabular-nums; color: #d4e2f
 td:first-child { color: #aebed0; }
 tbody button { font: 550 12.5px var(--mono); color: #f0f5fc; }
 tbody tr { cursor: pointer; }
-tbody tr:hover, tbody tr.hover { background: #1e2c3c; }
+tbody tr.hover { background: #1e2c3c; }
 tbody tr.active { background: #163235; }
 tr.active td:first-child { box-shadow: inset 3px 0 var(--mint); }
 tr.active button, tr.active td:last-child { color: var(--mint); }
@@ -262,9 +371,27 @@ dialog h3 { font-size: 14px; margin-top: 20px; }
 dialog p { color: #b3c4d7; line-height: 1.6; font-size: 13px; margin-top: 10px; overflow-wrap: anywhere; }
 dialog label, #downloads > button { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; }
 dialog select { max-width: 66%; }
+#batchChoice { margin-top: 16px; padding: 14px; border-radius: 10px; background: #1a2a36; }
+#batchChoice label { justify-content: flex-start; gap: 9px; margin: 0; cursor: pointer; }
+#batchChoice input { width: 17px; height: 17px; margin: 0; accent-color: var(--mint); }
+#batchChoice p { margin: 5px 0 0 26px; }
 .dialogActions { justify-content: flex-end; margin-top: 22px; gap: 12px; }
 #downloads > button { width: 100%; min-height: 44px; }
 #downloads span { color: var(--dim); font-weight: 400; }
+#exportNote { color: var(--gold); }
+#warningList {
+  max-height: min(9rem, 24vh);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  margin: 6px 0 0;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: #0c131e;
+  font-size: 12px;
+  line-height: 1.5;
+  list-style: none;
+}
+#warningList li + li { margin-top: 6px; }
 
 @media (max-width: 1180px) {
   #tasks button { font-size: 12px; padding: 0 5px; gap: 5px; }

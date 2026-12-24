@@ -8,7 +8,7 @@ from importlib.metadata import version
 from pathlib import Path
 
 from . import Predictor, read_chains
-from .report import example, export, score
+from .report import example, export, make_report
 
 
 def parser() -> argparse.ArgumentParser:
@@ -23,7 +23,18 @@ def parser() -> argparse.ArgumentParser:
     predict.add_argument(
         "--chain", help="Select an author chain ID. Defaults to all eligible chains."
     )
+    predict.add_argument(
+        "--cache-dir",
+        type=Path,
+        help="Optionally store and reuse checked ESM-2 features for matching chain sequences and positions.",
+    )
     demo = actions.add_parser("example", help="Score the bundled example offline.")
+    predict.add_argument(
+        "--workers",
+        type=int,
+        default=0,
+        help="CPU threads for overlapping graph preparation with prediction (default: serial).",
+    )
     serve = actions.add_parser("serve", help="Start a private viewer on 127.0.0.1.")
     serve.add_argument("--port", default=0, type=int, help="0 selects a free local port.")
     serve.add_argument("--no-browser", action="store_true")
@@ -35,6 +46,19 @@ def parser() -> argparse.ArgumentParser:
     for cmd in (predict, demo, serve):
         cmd.add_argument("--device", choices=("cpu", "cuda", "auto"), default="auto")
     return root
+
+
+def _reports(args, model):
+    if args.action == "example":
+        yield example(model)
+        return
+    if len({p.name for p in args.structures}) != len(args.structures):
+        raise ValueError("Use distinct input filenames to avoid ambiguous exports.")
+    items = ((p.name, chain) for p in args.structures for chain in read_chains(p, args.chain))
+    for name, chain, rows in model.predict_many(
+        items, workers=args.workers, cache_dir=args.cache_dir
+    ):
+        yield make_report(name, chain, rows)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -61,22 +85,19 @@ def main(argv: list[str] | None = None) -> int:
 
             serve(model, args.port, not args.no_browser)
             return 0
-        if args.action == "example":
-            results = [example(model)]
-        else:
-            if len({p.name for p in args.structures}) != len(args.structures):
-                raise ValueError("Use distinct input filenames to avoid ambiguous exports.")
-            results = [
-                score(model, chain, p.name)
-                for p in args.structures
-                for chain in read_chains(p, args.chain)
-            ]
-        for result in results:
-            for warning in result["warnings"]:
-                print(f"{result['name']} [{result['chain']}]: {warning}", file=sys.stderr)
-        export(results, args.out)
-        n = sum(len(r["residues"]) for r in results)
-        print(f"Wrote {n} residues from {len(results)} chain(s) to {args.out}")
+        chains = residues = 0
+
+        def reports():
+            nonlocal chains, residues
+            for result in _reports(args, model):
+                for warning in result["warnings"]:
+                    print(f"{result['name']} [{result['chain']}]: {warning}", file=sys.stderr)
+                chains += 1
+                residues += len(result["residues"])
+                yield result
+
+        export(reports(), args.out)
+        print(f"Wrote {residues} residues from {chains} chain(s) to {args.out}")
         return 0
     except (OSError, ValueError, RuntimeError, FloatingPointError) as error:
         print(f"partner-atlas: {error}", file=sys.stderr)

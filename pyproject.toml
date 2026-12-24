@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "partner-atlas"
-version = "0.3.2"
+version = "0.4.0"
 description = "Rank protein residues for eight classes of interaction from one structure"
 readme = "README.md"
 authors = [{name = "Jason Andrew Amburn"}]

@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import tempfile
+from collections.abc import Iterable
 from pathlib import Path
 
 import numpy as np
@@ -27,7 +28,11 @@ LABELS = {
 
 def score(predictor: Predictor, chain, name: str, embedding=None) -> dict:
     """Report uncalibrated logits in observed residue order."""
-    rows = predictor.predict_chain(chain, embedding=embedding)
+    return make_report(name, chain, predictor.predict_chain(chain, embedding=embedding))
+
+
+def make_report(name, chain, rows) -> dict:
+    """Format one chain at a time for the viewer and batch exports."""
     return {
         "name": name,
         "model": MODEL_ID,
@@ -61,7 +66,7 @@ def cell(text: str) -> str:
     return "'" + text if text.lstrip().startswith(("=", "+", "-", "@")) else text
 
 
-def export(results: list[dict], path: Path) -> None:
+def export(results: Iterable[dict], path: Path) -> None:
     """Create a CSV or JSON file, leaving an existing result untouched."""
     if path.suffix.lower() not in (".csv", ".json"):
         raise ValueError("Use a .csv or .json output path.")
@@ -73,8 +78,11 @@ def export(results: list[dict], path: Path) -> None:
         ) as f:
             tmp = Path(f.name)
             if path.suffix.lower() == ".json":
-                json.dump(results, f, indent=2, allow_nan=False)
-                f.write("\n")
+                f.write("[")
+                for i, result in enumerate(results):
+                    f.write(",\n" if i else "\n")
+                    json.dump(result, f, indent=2, allow_nan=False)
+                f.write("\n]\n")
             else:
                 writer = csv.writer(f)
                 writer.writerow(

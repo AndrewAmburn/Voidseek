@@ -20,6 +20,8 @@ class Chain:
 
     `positions` are one-based offsets into `sequence`. Author numbers and
     insertion codes are kept separately so missing residues are never scored.
+    When only observed residues are available, `label_positions` retains
+    any deposited mmCIF indices separately from the compact sequence offsets.
     `parents` maps each atom to a zero-based row in the observed residue list.
     """
 
@@ -34,13 +36,19 @@ class Chain:
     names: np.ndarray
     parents: np.ndarray
     has_full_sequence: bool
+    label_positions: np.ndarray | None = None
 
     def __len__(self) -> int:
         return len(self.positions)
 
     @property
+    def polymer_positions(self) -> np.ndarray:
+        """Positions for topology and output, preserving deposited polymer gaps."""
+        return self.positions if self.label_positions is None else self.label_positions
+
+    @property
     def ca(self) -> np.ndarray:
-        """Observed alpha-carbon coordinates in input order (ångströms)."""
+        """Observed alpha-carbon coordinates in polymer order (ångströms)."""
         return self.xyz[self.names == b"CA"]
 
     @property
@@ -49,6 +57,10 @@ class Chain:
         notes = []
         if not self.has_full_sequence:
             notes.append("Polymer sequence unavailable. ESM-2 used the observed residues only.")
+            if self.label_positions is not None and not np.array_equal(
+                self.label_positions, self.positions
+            ):
+                notes.append("Reported positions retain the deposited mmCIF numbering and gaps.")
         elif len(self.sequence) != len(self):
             notes.append("ESM-2 used the polymer sequence. Only observed residues are scored.")
         if len(self.xyz) == len(self):
@@ -65,6 +77,24 @@ class Chain:
                 notes.append(
                     f"Backbone N or C atoms are missing at {int((~complete).sum())} of "
                     f"{len(self)} observed residues. Local geometry there is approximate."
+                )
+            # Check the atoms that actually survived occupancy and conformer
+            # selection. OXT is a separate terminal atom, not a replacement for O.
+            missing_o = np.bincount(self.parents[self.names == b"O"], minlength=len(self)) == 0
+            if missing_o.any():
+                notes.append(
+                    f"Backbone O is missing at {int(missing_o.sum())} of {len(self)} observed "
+                    "residues. Check the oxygen coordinates and atom names."
+                )
+            # Glycine has no Cβ. For unknown residues we cannot assume one.
+            expect_cb = np.fromiter((aa not in "GX" for aa in self.residues), dtype=bool)
+            missing_cb = expect_cb & (
+                np.bincount(self.parents[self.names == b"CB"], minlength=len(self)) == 0
+            )
+            if missing_cb.any():
+                notes.append(
+                    f"Cβ is missing at {int(missing_cb.sum())} of {int(expect_cb.sum())} "
+                    "residues expected to have one. Side-chain contacts there may be less reliable."
                 )
         return notes
 
@@ -84,7 +114,12 @@ def _atoms(residue: gemmi.Residue) -> dict[str, gemmi.Atom]:
     chosen = min(
         occupancies, key=lambda k: (-sum(occupancies[k]) / len(occupancies[k]), k), default=None
     )
-    return {a.name: a for a in candidates if not a.has_altloc() or a.altloc == chosen}
+    selected = [a for a in candidates if not a.has_altloc() or a.altloc == chosen]
+    # Reused author IDs can cause Gemmi to merge same-name residues. A dict
+    # would silently pair the last Cα with the first residue's sequence label.
+    if sum(a.name == "CA" and a.element.name == "C" for a in selected) > 1:
+        raise ValueError(f"Duplicate Cα atoms at residue {residue.seqid}. Check author IDs.")
+    return {a.name: a for a in selected}
 
 
 def _canonical_sequences(doc: gemmi.cif.Document) -> dict[str, str]:
@@ -100,8 +135,35 @@ def _canonical_sequences(doc: gemmi.cif.Document) -> dict[str, str]:
     return sequences
 
 
+def _assign_sequence_positions(structure: gemmi.Structure) -> None:
+    """Infer labels only for polymers without any deposited positions."""
+    saved = []
+    if structure.input_format == gemmi.CoorFormat.Mmcif:
+        for chain in structure[0]:
+            # Gemmi can realign an entire polymer if just an end label is
+            # missing. Preserve all its original labels, including missing
+            # ones, so a partial mapping cannot appear complete downstream.
+            labeled = {r.subchain for r in chain if r.label_seq is not None}
+            saved.extend((r, r.label_seq) for r in chain if r.subchain in labeled)
+    structure.assign_label_seq_id()
+    for residue, label in saved:
+        residue.label_seq = label
+
+
+@dataclass(frozen=True, slots=True)
+class _PreviewTrace:
+    """A short polymer for display only. No sequence or model inputs."""
+
+    id: str
+    points: list[list[float]]
+    atoms: int
+
+
 def _read_chain(
-    chain: gemmi.Chain, entities: dict[str, gemmi.Entity], sequences: dict[str, str]
+    chain: gemmi.Chain,
+    entities: dict[str, gemmi.Entity],
+    sequences: dict[str, str],
+    short: list[_PreviewTrace] | None = None,
 ) -> Chain | None:
     parts = defaultdict(list)
     for residue in chain:
@@ -128,7 +190,17 @@ def _read_chain(
             f"Chain {chain.name!r} contains multiple protein polymers. Supply them separately."
         )
     subchain, observed = next(iter(parts.items()))
-    if len(observed) < _MIN_RESIDUES or sum(len(atoms) for _, atoms in observed) < _MIN_ATOMS:
+    count = sum(len(atoms) for _, atoms in observed)
+    if len(observed) < _MIN_RESIDUES or count < _MIN_ATOMS:
+        if short is not None:
+            points = []
+            for idx, (res, atoms) in enumerate(observed, 1):
+                ca = atoms["CA"].pos
+                position = res.label_seq if res.label_seq is not None else idx
+                if not np.isfinite((ca.x, ca.y, ca.z)).all():
+                    raise ValueError(f"Nonfinite coordinates in chain {chain.name!r}.")
+                points.append([int(position), ca.x, ca.y, ca.z])
+            short.append(_PreviewTrace(chain.name, points, count))
         return None
 
     entity = entities.get(subchain)
@@ -141,18 +213,35 @@ def _read_chain(
             raise ValueError(f"Conflicting polymer sequence lengths in chain {chain.name!r}.")
         sequence = declared
     has_full_sequence = bool(sequence)
-    if sequence:
+    label_positions = None
+    if sequence or any(res.label_seq is not None for res, _ in observed):
         if any(res.label_seq is None for res, _ in observed):
             raise ValueError(
-                f"Could not map every observed residue in chain {chain.name!r} to its sequence."
+                f"Could not map every observed residue in chain {chain.name!r} to its sequence. "
+                "Check for missing label_seq_id values."
             )
         observed.sort(key=lambda row: row[0].label_seq)
         positions = np.asarray([res.label_seq for res, _ in observed], dtype=np.int32)
-        if positions[0] < 1 or positions[-1] > len(sequence) or np.any(np.diff(positions) <= 0):
+        if (
+            positions[0] < 1
+            or (sequence and positions[-1] > len(sequence))
+            or np.any(np.diff(positions) <= 0)
+        ):
             raise ValueError(
                 f"Duplicate or out-of-range sequence positions in chain {chain.name!r}."
             )
+        if not sequence:
+            label_positions = positions
     else:
+        # Alternative residue identities can be separate Gemmi residues at
+        # one author site. Never turn them into successive ESM-2 tokens.
+        sites = {(res.seqid.num, res.seqid.icode.strip()) for res, _ in observed}
+        if len(sites) != len(observed):
+            raise ValueError(
+                f"Duplicate author residue number and insertion code in chain {chain.name!r}. "
+                "Resolve alternate residue identities or supply explicit sequence positions."
+            )
+    if not sequence:
         sequence = "".join(_letter(res.name) for res, _ in observed)
         positions = np.arange(1, len(observed) + 1, dtype=np.int32)
 
@@ -190,6 +279,7 @@ def _read_chain(
         names=np.asarray(names, dtype="S5"),
         parents=np.asarray(parents, dtype=np.int32),
         has_full_sequence=has_full_sequence,
+        label_positions=label_positions,
     )
 
 
@@ -200,6 +290,15 @@ def read_chains(path: str | Path, chain: str | None = None) -> list[Chain]:
     zero-occupancy atoms are discarded. If polymer sequence metadata are
     absent, only observed residues with a carbon Cα enter the sequence.
     """
+    return _load_chains(path, chain)
+
+
+def _load_chains(
+    path: str | Path,
+    chain: str | None = None,
+    *,
+    short: list[_PreviewTrace] | None = None,
+) -> list[Chain]:
     with Path(path).open("rb") as stream:
         prefix = stream.read(4096)
     if not prefix or b"\x00" in prefix or prefix.startswith(b"\x1f\x8b"):
@@ -214,7 +313,7 @@ def read_chains(path: str | Path, chain: str | None = None) -> list[Chain]:
         if not len(structure):
             raise ValueError("No models")
         structure.setup_entities()
-        structure.assign_label_seq_id()
+        _assign_sequence_positions(structure)
     except (ValueError, RuntimeError, IndexError) as exc:
         raise ValueError("Could not parse the structure as PDB or mmCIF.") from exc
 
@@ -223,7 +322,7 @@ def read_chains(path: str | Path, chain: str | None = None) -> list[Chain]:
     for raw in structure[0]:
         if chain is not None and raw.name != chain:
             continue
-        receptor = _read_chain(raw, entities, sequences)
+        receptor = _read_chain(raw, entities, sequences, short)
         if receptor is not None:
             chains.append(receptor)
     if not chains:

@@ -163,14 +163,21 @@ export class StructureView {
     this.observer.observe(strip);
   }
 
-  setStructure(residues) {
+  setStructure(residues, contextChains = [], preserve = false) {
     const coords = residues.map(r => r.ca);
+    const camera = preserve && this.basis;
+    this.background = contextChains.map(chain => chain.trace.map(([position, ...ca]) => ({position, ca})));
+    const all = coords.concat(this.background.flat().map(p => p.ca));
     const center = [0, 1, 2].map(i => {
-      const xs = coords.map(p => p[i]);
+      const xs = all.map(p => p[i]);
       return (Math.min(...xs) + Math.max(...xs)) / 2;
     });
     this.points = coords.map(p => p.map((x, i) => x - center[i]));
-    this.extent = Math.max(1, ...this.points.map(p => Math.hypot(...p)));
+    this.backdrop = this.background.map(chain => chain.map(({ca, position}) => ({
+      position, xyz: ca.map((x, i) => x - center[i]),
+    })));
+    this.visible = this.points.concat(this.backdrop.flat().map(p => p.xyz));
+    this.extent = Math.max(1, ...this.visible.map(p => Math.hypot(...p)));
     this.edges = [];
     for (let i = 1; i < coords.length; i++) {
       const a = residues[i - 1], b = residues[i];
@@ -182,7 +189,11 @@ export class StructureView {
     this.drag = null;
     this.hovered = null;
     this.selected = 0;
-    this.reset();
+    if (camera) {
+      this.center = null;
+      this.scale = 1;
+      this.request();
+    } else this.reset();
   }
 
   setRanking(styles) {
@@ -215,7 +226,7 @@ export class StructureView {
   reset() {
     this.scale = 1;
     this.center = null;
-    this.basis = initialBasis(this.points, this.canvas.clientWidth, this.canvas.clientHeight);
+    this.basis = initialBasis(this.visible, this.canvas.clientWidth, this.canvas.clientHeight);
     this.request();
   }
 
@@ -237,12 +248,17 @@ export class StructureView {
   }
 
   project(width, height) {
-    const pose = fit(this.points, this.basis, width, height);
+    const pose = fit(this.visible, this.basis, width, height);
     const scale = Math.max(.01, pose.scale) * this.scale;
     const [u, v, z] = this.basis;
     const dx = width / 2 - 15 - scale * (this.center ? dot(this.center, u) : pose.x);
     const dy = height / 2 + scale * (this.center ? dot(this.center, v) : pose.y);
     const base = clamp(scale * .64, 1.45, 7);
+    this.backProjected = this.backdrop.map(chain => chain.map(({xyz, position}) => ({
+      x: dx + scale * dot(xyz, u),
+      y: dy - scale * dot(xyz, v),
+      xyz, position,
+    })));
     this.projected = this.points.map((point, i) => ({
       x: dx + scale * dot(point, u),
       y: dy - scale * dot(point, v),
@@ -264,6 +280,22 @@ export class StructureView {
     }
     parts.sort((a, b) => a.z - b.z);
     ctx.lineCap = "round";
+    // Muted background traces are display-only. Each is a separate path,
+    // so adjacent chain IDs and gaps can never create spurious connections.
+    for (const chain of this.backProjected) {
+      ctx.beginPath();
+      let last;
+      for (const p of chain) {
+        if (last && p.position === last.position + 1 && dist(p.xyz, last.xyz) <= 4.5) {
+          ctx.lineTo(p.x, p.y);
+        } else ctx.moveTo(p.x, p.y);
+        last = p;
+      }
+      ctx.strokeStyle = "#b290ea88";
+      ctx.lineWidth = Math.max(1.2, base * .83);
+      ctx.stroke();
+      for (const p of chain) dotAt(ctx, p, Math.max(1, base * .57), "#c8adff70");
+    }
     for (const part of parts) {
       ctx.globalAlpha = .8 + .19 * part.z;
       if (part.a) {

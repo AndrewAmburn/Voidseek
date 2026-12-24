@@ -11,7 +11,9 @@ from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs, urlsplit
 
 from . import Predictor, read_chains
+from ._chainbatch import MAX_SEQUENCE, can_batch, score_all
 from .report import example, score
+from .structure import _MIN_ATOMS, _MIN_RESIDUES, _load_chains
 
 STATIC = Path(__file__).with_name("static")
 ASSETS = {
@@ -21,7 +23,46 @@ ASSETS = {
     "/style.css": ("style.css", "text/css"),
 }
 MAX_BYTES = 32 * 1024 * 1024
-MAX_SEQUENCE = 2048
+MAX_CONTEXT = 12_000
+
+
+def chain_overview(chains, *, context: bool, short=()):
+    """Return display coordinates only. Model calls still take one chain."""
+    if len({c.id for c in chains}) != len(chains):
+        raise ValueError("Duplicate chain identifiers. Use a file with distinct chain IDs.")
+    items = [{"id": c.id, "length": len(c)} for c in chains]
+    if context:
+        total = sum(map(len, chains)) + sum(len(item.points) for item in short)
+        draw = len(chains) + len(short) > 1 and total <= MAX_CONTEXT
+        for c, info in zip(chains, items, strict=True):
+            info["eligible"] = len(c.sequence) <= MAX_SEQUENCE
+            # The ESM-2 sequence may be compact even when deposited indices
+            # are available. Never infer this distinction from author numbers.
+            if c.has_full_sequence:
+                info["position_source"] = "sequence"
+            elif c.label_positions is not None:
+                info["position_source"] = "deposited"
+            else:
+                info["position_source"] = "observed"
+            if draw:
+                info["trace"] = [
+                    [int(pos), *point]
+                    for pos, point in zip(c.polymer_positions, c.ca.tolist(), strict=True)
+                ]
+        info = {"chains": items, "can_batch": can_batch(chains)}
+        if short:
+            info["context_only"] = [
+                {
+                    "id": item.id,
+                    "length": len(item.points),
+                    "atoms": item.atoms,
+                    **({"trace": item.points} if draw else {}),
+                }
+                for item in short
+            ]
+            info["minimum"] = {"residues": _MIN_RESIDUES, "atoms": _MIN_ATOMS}
+        return info
+    return {"chains": items}
 
 
 class Viewer(ThreadingHTTPServer):
@@ -93,7 +134,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.allowed():
             return
         url = urlsplit(self.path)
-        if url.path not in {"/api/chains", "/api/predict"}:
+        if url.path not in {"/api/chains", "/api/predict", "/api/score-all"}:
             return self.reply({"error": "Unknown endpoint."}, 404)
         if self.headers.get("X-Partner-Atlas") != "1":
             return self.reply({"error": "Use the local upload form."}, 403)
@@ -119,9 +160,19 @@ class Handler(BaseHTTPRequestHandler):
             with TemporaryDirectory(prefix="partner-atlas-") as folder:
                 path = Path(folder) / "receptor"
                 path.write_bytes(data)
+                if url.path == "/api/chains" and parse_qs(url.query).get("context") == ["1"]:
+                    short = []
+                    chains = _load_chains(path, short=short)
+                    return self.reply(chain_overview(chains, context=True, short=short))
                 chains = read_chains(path)
             if url.path == "/api/chains":
-                return self.reply({"chains": [{"id": c.id, "length": len(c)} for c in chains]})
+                return self.reply(chain_overview(chains, context=False))
+            if url.path == "/api/score-all":
+                if url.query:
+                    raise ValueError("Score all accepts a complete structure without selectors.")
+                with self.server.lock:
+                    reports = score_all(self.server.model, chains, name)
+                return self.reply({"reports": reports})
             selected = parse_qs(url.query, keep_blank_values=True).get("chain")
             if selected is not None:
                 chains = [c for c in chains if [c.id] == selected]

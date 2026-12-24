@@ -11,3 +11,6 @@ __pycache__/
 outputs/
 .coverage
 esm650.safetensors
+
+# Per-sequence prediction cache
+.chain-cache/

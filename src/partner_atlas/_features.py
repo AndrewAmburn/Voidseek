@@ -50,7 +50,7 @@ def _backbone(chain, xyz):
     # A neighboring Cα can approximate a missing N or C direction only along
     # a continuous peptide segment. Never wrap the chain at either terminus.
     step = np.diff(ca, axis=0)
-    connected = (np.diff(chain.positions) == 1) & (np.linalg.norm(step, axis=1) <= 4.5)
+    connected = (np.diff(chain.polymer_positions) == 1) & (np.linalg.norm(step, axis=1) <= 4.5)
     directions = _unit(step) * connected[:, None]
     n_fallback, c_fallback = ca.copy(), ca.copy()
     n_fallback[1:] -= directions
@@ -122,7 +122,7 @@ def _residue_graph(chain, xyz, ca, cb, frame, counts, side):
         / counts[:, None]
     )
     ray = _unit(ca[idx] - ca[:, None])
-    delta = chain.positions[idx] - chain.positions[:, None]
+    delta = chain.polymer_positions[idx] - chain.polymer_positions[:, None]
     distances = [
         np.linalg.norm(a[idx] - b[:, None], axis=-1) / 16
         for a, b in ((center, center), (cb, cb), (cb, ca), (ca, cb))

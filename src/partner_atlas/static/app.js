@@ -11,8 +11,10 @@ const partnerIds = new Set([
 ]);
 const view = new StructureView(el("scene"), el("sequence"), select, hover);
 const table = el("rows");
+let source = null, scoringRest = false, stopRequested = false;
 let result = null, currentTask = 0, selected = 0, hovered = null;
 let entries = [], rows = [], sort = "rank", descending = false, busy = false;
+let partnerRanks = [], positionSource;
 
 function message(id, text = "") {
   el(id).textContent = text;
@@ -30,6 +32,8 @@ function validate(data) {
   if (!Array.isArray(data?.tasks) || data.tasks.length !== partnerIds.size ||
       !data.tasks.every(t => partnerIds.has(t.id) && typeof t.label === "string") ||
       new Set(data.tasks.map(t => t.id)).size !== partnerIds.size ||
+      (data.warnings != null && (!Array.isArray(data.warnings) ||
+        !data.warnings.every(w => typeof w === "string"))) ||
       !Array.isArray(data.residues) || !data.residues.length ||
       !data.residues.every(r => finiteVector(r.ca, 3) && finiteVector(r.scores, data.tasks.length)
         && Number.isInteger(r.num) && Number.isInteger(r.position) && typeof r.aa === "string")) {
@@ -38,7 +42,8 @@ function validate(data) {
 }
 
 function taskButtons() {
-  const options = [], buttons = [];
+  const options = [], buttons = [], ranks = [];
+  partnerRanks = result.tasks.map((_, i) => ranksFor(i));
   for (const [i, task] of result.tasks.entries()) {
     const button = document.createElement("button");
     const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -51,9 +56,14 @@ function taskButtons() {
     button.addEventListener("click", () => switchTask(i));
     buttons.push(button);
     options.push(new Option(task.label, i));
+    const rank = document.createElement("button");
+    rank.append(textNode("span", task.label), document.createElement("strong"));
+    rank.addEventListener("click", () => switchTask(i, true));
+    ranks.push(rank);
   }
   el("tasks").replaceChildren(...buttons);
   el("taskSelect").replaceChildren(...options);
+  el("partnerRanks").replaceChildren(...ranks);
 }
 
 function traceColor(strength) {
@@ -68,28 +78,55 @@ function residueName(residue) {
   return (aminoAcids[residue.aa] || residue.aa) + " " + residue.num + (residue.icode || "");
 }
 
-function rankEntries() {
+// Rank each partner class once per chain, before any table search or sorting.
+function ranksFor(task) {
   const indices = result.residues.map((_, i) => i);
-  const score = i => result.residues[i].scores[currentTask];
+  const score = i => result.residues[i].scores[task];
   indices.sort((a, b) => score(b) - score(a));
   const ranks = [];
   for (const [position, i] of indices.entries()) {
     const prior = indices[position - 1];
     ranks[i] = position && score(i) === score(prior) ? ranks[prior] : position + 1;
   }
+  return ranks;
+}
+
+function showPartnerRanks() {
+  const name = entries[selected].name;
+  const position = result.residues[selected].position;
+  const observed = "Observed " + (selected + 1) + " of " + entries.length;
+  const prefix = positionSource === "deposited" ? "Deposited position " :
+    positionSource === "sequence" ? "Sequence position " : "Reported position ";
+  el("rankResidue").textContent = name + " · Chain " + label(result.chain);
+  el("rankPosition").textContent = positionSource === "observed" ? observed
+    : prefix + position + (position === selected + 1 ? "" : " · " + observed);
+  el("rankScope").textContent = "Rank among " + entries.length + " residues";
+  for (const [i, button] of [...el("partnerRanks").children].entries()) {
+    const rank = partnerRanks[i][selected];
+    button.lastElementChild.textContent = "#" + rank;
+    button.setAttribute("aria-pressed", String(i === currentTask));
+    button.setAttribute("aria-label", result.tasks[i].label + ", " + name +
+      ", rank " + rank + " of " + entries.length);
+  }
+}
+
+function rankEntries(keepSelection) {
+  const ranks = partnerRanks[currentTask];
+  const n = ranks.length;
   entries = result.residues.map((r, i) => {
     const name = residueName(r);
-    const strength = 1 - (ranks[i] - 1) / Math.max(1, indices.length - 1);
+    const strength = 1 - (ranks[i] - 1) / Math.max(1, n - 1);
     return {
-      i, name, score: score(i), rank: ranks[i],
-      barWidth: 1 - Math.log(ranks[i]) / Math.log(Math.max(2, indices.length)),
+      i, name, score: r.scores[currentTask], rank: ranks[i],
+      barWidth: 1 - Math.log(ranks[i]) / Math.log(Math.max(2, n)),
       trace: traceColor(strength), note: name + "  ·  #" + ranks[i],
       lookup: [r.aa, name.replace(/ /g, ""), r.aa + r.num + (r.icode || ""), String(r.num) + (r.icode || "")]
         .map(s => s.toLowerCase()),
     };
   });
-  selected = indices[0];
+  if (!keepSelection) selected = ranks.indexOf(1);
   hovered = null;
+  showPartnerRanks();
 }
 
 function updateHighlights() {
@@ -171,6 +208,7 @@ function select(index) {
   rows[hovered]?.classList.remove("hover");
   hovered = null;
   selected = index;
+  showPartnerRanks();
   if (!rows[index]) {
     el("search").value = "";
     renderRows();
@@ -191,7 +229,7 @@ function hover(index) {
   markSelection();
 }
 
-function switchTask(index) {
+function switchTask(index, keepSelection = false) {
   currentTask = index;
   for (const [i, button] of [...el("tasks").children].entries()) {
     button.setAttribute("aria-pressed", String(i === index));
@@ -201,13 +239,62 @@ function switchTask(index) {
   el("search").value = "";
   sort = "rank";
   descending = false;
-  rankEntries();
+  rankEntries(keepSelection);
   updateHighlights();
+  if (keepSelection) select(selected);
 }
 
-function show(data, example) {
+function background() {
+  return source?.context && el("context").checked
+    ? source.chains.filter(c => c.id !== result.chain).concat(source.short) : [];
+}
+
+function drawChain(preserve) {
+  view.setStructure(result.residues, background(), preserve);
+}
+
+const label = id => id || "(blank)";
+const eligible = c => c.eligible !== false;
+
+function chainControls() {
+  const multi = Boolean(source && source.chains.length + source.short.length > 1);
+  el("chainBar").hidden = !multi;
+  el("exportLabel").hidden = !multi || source.cache.size < 2;
+  const flagged = multi ? source.chains.filter(c => source.cache.get(c.id)?.warnings?.length) : [];
+  const names = flagged.slice(0, 4).map(c => label(c.id)).join(", ");
+  const tail = flagged.length > 4 ? " and " + (flagged.length - 4) + " more" : "";
+  message("chainWarnings", flagged.length && source.cache.size > 1
+    ? "Input notes for " + names + tail : "");
+  if (!multi) return;
+  const {chains, cache, context} = source;
+  const count = chains.filter(eligible).length;
+  const options = chains.map(c => {
+    const state = !eligible(c) ? " · CLI only" : cache.has(c.id) ? " · scored" : "";
+    const option = new Option(label(c.id) + " · " + c.length + state, c.id);
+    option.disabled = !eligible(c);
+    return option;
+  });
+  for (const c of source.short) {
+    const option = new Option(label(c.id) + " · " + c.length + " · below minimum", c.id);
+    option.disabled = true;
+    options.push(option);
+  }
+  el("activeChain").replaceChildren(...options);
+  el("activeChain").value = result.chain;
+  el("activeChain").disabled = busy;
+  el("contextLabel").hidden = !context;
+  el("scopeNote").textContent = context ? "Chains scored independently" : "Single-chain views · context too large";
+  el("scoredCount").textContent = cache.size + " of " + count + " scored";
+  el("runRemaining").hidden = scoringRest || cache.size === count;
+  el("runRemaining").disabled = busy;
+  el("stopBatch").hidden = !scoringRest;
+  el("stopBatch").disabled = stopRequested;
+}
+
+function show(data, example, preserve = false) {
   validate(data);
   result = data;
+  positionSource = example ? "sequence" : source.chains.find(c => c.id === data.chain).position_source;
   const rs = data.residues;
   el("origin").textContent = example ? "Bundled example" : "Local file";
   el("protein").textContent = el("protein").title = data.name;
@@ -219,11 +306,21 @@ function show(data, example) {
   for (const option of el("highlights").options) option.disabled = Number(option.value) > rs.length;
   if (Number(el("highlights").value) > rs.length) el("highlights").value = "10";
   el("model").textContent = "Model · " + data.model;
-  message("warnings", (data.warnings || []).join(" "));
+  const notes = [...(data.warnings || [])];
+  if (source?.short.length) {
+    const {short, minimum} = source;
+    const list = short.slice(0, 4).map(c => label(c.id) + " (" + c.length + " residues)").join(", ");
+    const tail = short.length > 4 ? " and " + (short.length - 4) + " more" : "";
+    notes.push("Unscored " + (short.length === 1 ? "chain " : "chains ") + list + tail +
+      ". Scoring requires at least " + minimum.residues + " observed residues and " +
+      minimum.atoms + " heavy atoms per chain.");
+  }
+  message("warnings", notes.join(" "));
   el("results").hidden = false;
-  view.setStructure(rs);
+  chainControls();
+  drawChain(preserve);
   taskButtons();
-  switchTask(data.tasks.findIndex(t => t.id === "small_molecule"));
+  switchTask(preserve ? currentTask : data.tasks.findIndex(t => t.id === "small_molecule"));
 }
 
 async function request(path, file) {
@@ -246,57 +343,135 @@ async function request(path, file) {
   return data;
 }
 
-function chooseChain(chains, name) {
+function chooseChain(chains, name, canBatch) {
   if (!Array.isArray(chains) || !chains.length) throw new Error("No eligible protein chains were found.");
-  if (chains.length === 1) return chains[0].id;
+  if (!chains.some(eligible)) throw new Error("All chains exceed 2,048 sequence residues. Use the CLI.");
+  if (chains.length === 1) return {id: chains[0].id, all: false};
   const picker = el("chainPicker"), which = el("whichChain");
-  which.replaceChildren(...chains.map(c => new Option((c.id || "(blank)") + " · " + c.length + " residues", c.id)));
+  which.replaceChildren(...chains.map(c => {
+    const option = new Option(label(c.id) + " · " + c.length + " residues" +
+      (eligible(c) ? "" : " · CLI only"), c.id);
+    option.disabled = !eligible(c);
+    return option;
+  }));
+  which.value = chains.find(eligible).id;
   el("filename").textContent = name;
+  el("batchChoice").hidden = !canBatch;
+  el("batchAll").checked = false;
+  el("batchCaption").textContent = chains.length === 2 ? "Score both chains now" : "Score all " + chains.length + " chains now";
   picker.returnValue = "cancel";
   return new Promise(resolve => {
     picker.addEventListener("close", () => {
-      resolve(picker.returnValue === "analyze" ? which.value : null);
+      resolve(picker.returnValue === "analyze"
+        ? {id: which.value, all: canBatch && el("batchAll").checked} : null);
     }, {once: true});
     picker.showModal();
   });
 }
 
-async function load(file) {
+async function run(action) {
   if (busy) return;
   busy = true;
   message("error");
   el("drop").disabled = el("example").disabled = el("save").disabled = true;
+  chainControls();
   try {
+    await action();
+  } catch (error) {
+    message("error", error.message + (result ? " The active prediction is still displayed." : ""));
+  } finally {
+    busy = scoringRest = stopRequested = false;
+    message("busy");
+    el("example").disabled = el("drop").disabled = false;
+    el("save").disabled = !result;
+    chainControls();
+  }
+}
+
+async function analyze(session, id) {
+  if (session.cache.has(id)) return session.cache.get(id);
+  const item = session.chains.find(c => c.id === id);
+  if (!item || !eligible(item)) throw new Error("This chain is unavailable in the viewer.");
+  const {file} = session;
+  message("busy", "Scoring " + file.name + ", chain " + label(id) +
+    " locally. ESM-2 may take several minutes on the CPU. Keep this page open.");
+  const report = await request("/api/predict?chain=" + encodeURIComponent(id), file);
+  return accept(session, item, report);
+}
+
+function accept(session, item, report) {
+  const {file} = session, {id} = item;
+  validate(report);
+  if (report.chain !== id || report.residues.length !== item.length ||
+      report.residues.some(r => r.chain !== id)) {
+    throw new Error("Prediction does not match the selected chain.");
+  }
+  // A single CSV header and the active task index must apply to every chain.
+  const first = session.cache.values().next().value;
+  if (!report.model || report.score_type !== "logit" ||
+      (first && (report.model !== first.model ||
+        report.tasks.some((task, i) => task.id !== first.tasks[i].id)))) {
+    throw new Error("Model or task order changed. Reload the structure to start a new analysis.");
+  }
+  report.name = file.name;
+  session.cache.set(id, report);
+  return report;
+}
+
+function load(file) {
+  return run(async () => {
     if (!file) {
       message("busy", "Opening the bundled example…");
-      show(await request("/api/example"), true);
+      const example = await request("/api/example");
+      validate(example);
+      source = null;
+      show(example, true);
       return;
     }
     if (!/\.(pdb|cif|mmcif)$/i.test(file.name)) throw new Error("Choose a PDB or mmCIF file.");
     if (!file.size || file.size > 32 * 1024 ** 2) throw new Error("Choose a nonempty structure file up to 32 MiB.");
     message("busy", "Reading " + file.name + "…");
-    const parsed = await request("/api/chains", file);
-    const chain = await chooseChain(parsed.chains, file.name);
-    if (chain === null) return;
-    message("busy", "Scoring " + file.name + ", chain " + (chain || "(blank)") +
-      " locally. ESM-2 may take several minutes on the CPU. Keep this page open.");
-    const report = await request("/api/predict?chain=" + encodeURIComponent(chain), file);
-    // The ASCII-only transport name can collapse distinct local filenames.
-    report.name = file.name;
+    const {chains, can_batch: canBatch, context_only: short = [], minimum} = await request("/api/chains?context=1", file);
+    const choice = await chooseChain(chains, file.name, canBatch === true);
+    if (choice === null) return;
+    const session = {file, chains, short, minimum, cache: new Map(),
+      context: chains.concat(short).every(c => c.trace?.length === c.length)};
+    if (choice.all) {
+      message("busy", "Scoring " + chains.length + " chains independently. Keep this page open.");
+      const {reports} = await request("/api/score-all", file);
+      if (!Array.isArray(reports) || reports.length !== chains.length) {
+        throw new Error("Incomplete batch. Please reopen the structure.");
+      }
+      // All reports must pass validation before this file can replace the active one.
+      reports.forEach((report, i) => accept(session, chains[i], report));
+    }
+    const report = await analyze(session, choice.id);
+    source = session;
+    el("context").checked = true;
     show(report, false);
-  } catch (error) {
-    message("error", error.message + (result ? " The previous structure is still displayed." : ""));
-  } finally {
-    busy = false;
-    message("busy");
-    el("example").disabled = el("drop").disabled = false;
-    el("save").disabled = !result;
-  }
+  });
 }
 
-function csvText() {
+function switchChain(id) {
+  return run(async () => show(await analyze(source, id), false, true));
+}
+
+function scoreRemaining() {
+  return run(async () => {
+    scoringRest = true;
+    chainControls();
+    for (const c of source.chains.filter(eligible)) {
+      if (stopRequested) break;
+      if (source.cache.has(c.id)) continue;
+      await analyze(source, c.id);
+      chainControls();
+    }
+  });
+}
+
+function csvText(reports) {
   const fields = ["structure", "chain", "number", "insertion", "residue", "position", "x", "y", "z",
-    ...result.tasks.map(t => t.id)];
+    ...reports[0].tasks.map(t => t.id)];
   const lines = [fields.join(",")];
   const quote = value => {
     // Prevent uploaded chain labels from turning into spreadsheet formulas.
@@ -304,8 +479,8 @@ function csvText() {
     if (/^\s*[=+@-]/.test(text)) text = "'" + text;
     return '"' + text.replace(/"/g, '""') + '"';
   };
-  for (const r of result.residues) {
-    lines.push([quote(result.name), quote(r.chain ?? result.chain), r.num, quote(r.icode),
+  for (const report of reports) for (const r of report.residues) {
+    lines.push([quote(report.name), quote(r.chain ?? report.chain), r.num, quote(r.icode),
       quote(r.aa), r.position, ...r.ca, ...r.scores].join(","));
   }
   return lines.join("\r\n") + "\r\n";
@@ -329,7 +504,7 @@ function imageBlob() {
   ctx.font = "12px system-ui";
   ctx.fillText(result.model + " · Cα trace · " + entries.length + " residues", 14, 44, w - 28);
   ctx.fillStyle = "#74efd4";
-  ctx.fillText("Teal indicates higher contact ranks", 14, h + 74, w - 28);
+  ctx.fillText(background().length ? "Active chain scored alone · Purple chains are context only" : "Teal indicates higher contact ranks", 14, h + 74, w - 28);
   if (Number(el("highlights").value)) {
     ctx.fillStyle = "#ffd484";
     ctx.fillText("Gold marks the top " + el("highlights").value + " ranks including ties", 14, h + 89, w - 28);
@@ -337,12 +512,31 @@ function imageBlob() {
   return new Promise(resolve => canvas.toBlob(resolve));
 }
 
+function exportReports() {
+  if (el("exportLabel").hidden || el("exportScope").value !== "all") return [result];
+  return source.chains.filter(c => source.cache.has(c.id)).map(c => source.cache.get(c.id));
+}
+
+function exportWarnings() {
+  const flagged = exportReports().filter(report => report.warnings?.length);
+  const list = el("warningList");
+  list.replaceChildren(...flagged.map(report =>
+    textNode("li", "Chain " + label(report.chain) + " · " + report.warnings.join(" "))));
+  list.scrollTop = 0;
+  el("exportWarnings").hidden = !flagged.length;
+  el("exportNote").textContent = flagged.length
+    ? "Input notes for " + flagged.length + (flagged.length === 1 ? " chain" : " chains") +
+      ". JSON preserves these notes. CSV omits them." : "";
+}
+
 async function save(format) {
-  const basename = (result.name + "_" + (result.chain || "chain")).replace(/[^a-z0-9._-]/gi, "_").slice(-120);
+  const reports = format === "png" ? [result] : exportReports();
+  const all = reports.length > 1;
+  const basename = (result.name + "_" + (all ? "scored_chains" : result.chain || "chain")).replace(/[^a-z0-9._-]/gi, "_").slice(-120);
   let blob;
   if (format === "png") blob = await imageBlob();
-  if (format === "csv") blob = new Blob([csvText()], {type: "text/csv;charset=utf-8"});
-  if (format === "json") blob = new Blob([JSON.stringify(result, null, 2)], {type: "application/json"});
+  if (format === "csv") blob = new Blob([csvText(reports)], {type: "text/csv;charset=utf-8"});
+  if (format === "json") blob = new Blob([JSON.stringify(all ? reports : result, null, 2)], {type: "application/json"});
   el("downloads").close();
   if (!blob) return message("error", "Could not render the image.");
   const link = document.createElement("a");
@@ -387,12 +581,20 @@ table.addEventListener("keydown", event => {
   select(Number(next.dataset.index));
   next.querySelector("button").focus({preventScroll: true});
 });
-table.addEventListener("pointerover", event => {
+// Keyboard selection scrolls the table. A row moving under a stationary
+// pointer must not replace the selected residue on the structure.
+table.addEventListener("pointermove", event => {
   const row = event.target.closest("tr");
   if (row && event.pointerType !== "touch") hover(Number(row.dataset.index));
 });
 table.addEventListener("pointerleave", () => hover(null));
-el("help").addEventListener("click", () => el("guide").showModal());
+el("scroll").addEventListener("scroll", () => {
+  if (table.matches(":hover")) hover(null);
+});
+el("help").addEventListener("click", () => {
+  el("guide").showModal();
+  el("guide").scrollTop = 0;
+});
 el("example").addEventListener("click", () => load());
 el("drop").addEventListener("click", () => el("file").click());
 el("file").addEventListener("change", event => {
@@ -417,7 +619,22 @@ document.addEventListener("drop", event => {
   if (files.length !== 1) return message("error", "Drop one structure at a time.");
   load(files[0]);
 });
-el("save").addEventListener("click", () => el("downloads").showModal());
+el("activeChain").addEventListener("change", event => switchChain(event.target.value));
+el("runRemaining").addEventListener("click", scoreRemaining);
+el("stopBatch").addEventListener("click", () => {
+  stopRequested = true;
+  chainControls();
+});
+el("context").addEventListener("change", () => {
+  drawChain(true);
+  view.setSelection(selected, hovered);
+});
+el("save").addEventListener("click", () => {
+  el("exportScope").value = "one";
+  exportWarnings();
+  el("downloads").showModal();
+});
+el("exportScope").addEventListener("change", exportWarnings);
 for (const format of ["csv", "json", "png"]) {
   el(format).addEventListener("click", () => save(format));
 }

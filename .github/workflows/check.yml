@@ -1,7 +1,7 @@
 name: Test and package
 on:
   push:
-    branches: [main, release/partner-atlas-0.3.2]
+    branches: [main, release/partner-atlas-0.4.0]
   pull_request:
 permissions:
   contents: read
@@ -35,6 +35,7 @@ jobs:
         run: |
           python -m playwright install --with-deps chromium
           python tests/browser.py
+          python tests/rankview_browser.py
       - uses: actions/upload-artifact@v4
         if: matrix.python == '3.12'
         with:
@@ -43,7 +44,7 @@ jobs:
           if-no-files-found: error
   release:
     needs: package
-    if: github.repository == 'AndrewAmburn/Voidseek' && github.ref == 'refs/heads/main' && github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release Partner Atlas 0.3.2')
+    if: github.repository == 'AndrewAmburn/Voidseek' && github.ref == 'refs/heads/main' && github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release Partner Atlas 0.4.0')
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -62,4 +63,5 @@ jobs:
         run: |
           set -eu
           (cd dist && sha256sum *.whl *.tar.gz > SHA256SUMS)
-          gh release create v0.3.2 --target "$GITHUB_SHA" --title "Partner Atlas 0.3.2 · Residue selection and incomplete backbones" --notes-file CHANGELOG.md dist/*.whl dist/*.tar.gz dist/SHA256SUMS
+          awk 'NR > 1 && /^# / { exit } { print }' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          gh release create v0.4.0 --target "$GITHUB_SHA" --title "Partner Atlas 0.4.0 · Batch inference and sequence caching" --notes-file "$RUNNER_TEMP/notes.md" dist/*.whl dist/*.tar.gz dist/SHA256SUMS

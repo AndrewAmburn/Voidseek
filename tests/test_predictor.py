@@ -131,3 +131,71 @@ def test_full_sequence_encoder(inputs):
     np.testing.assert_allclose(
         predictor.logits(chain, actual), predictor.logits(chain, embedding), rtol=0, atol=2e-3
     )
+
+
+def test_reuse_checked_embedding_across_conformations(tmp_path, inputs, monkeypatch):
+    chain, values = inputs
+    predictor = Predictor(device="cpu", esm_path=tmp_path / "absent")
+    cache = tmp_path / "features.safetensors"
+    with monkeypatch.context() as patch:
+        patch.setattr(predictor, "embed", lambda _: values)
+        predictor.save_embedding(chain, cache)
+    moved = replace(chain, id="B", xyz=chain.xyz + 2.0)
+    np.testing.assert_array_equal(predictor.logits(moved, cache), predictor.logits(moved, values))
+    assert predictor.predict_chain(moved, str(cache))[0]["chain"] == "B"
+    with pytest.raises(FileExistsError):
+        predictor.save_embedding(chain, cache)
+    assert predictor._encoder is None
+
+
+def test_check_mapping_before_loading_network(tmp_path, inputs, monkeypatch):
+    chain, values = inputs
+    model = Predictor(esm_path=tmp_path / "absent", weights_path=tmp_path / "absent")
+    monkeypatch.setattr(model, "embed", lambda _: values)
+    cache = tmp_path / "features.safetensors"
+    model.save_embedding(chain, cache)
+    for wrong in (
+        replace(chain, sequence=chain.sequence[:-1] + "X"),
+        replace(chain, positions=chain.positions + 1),
+        replace(chain, label_positions=chain.positions + 1),
+    ):
+        with pytest.raises(ValueError, match="observed positions"):
+            model.logits(wrong, cache)
+    assert model._model is None
+    payload = bytearray(cache.read_bytes())
+    payload[-2] ^= 1
+    cache.write_bytes(payload)
+    with pytest.raises(ValueError, match="Damaged"):
+        model.logits(chain, cache)
+    cache.write_bytes(b"partial download")
+    with pytest.raises(ValueError, match="Invalid embedding cache"):
+        model.logits(chain, cache)
+
+
+def test_mixed_precision_caller_does_not_change_cache_or_scores(inputs, tmp_path):
+    chain, embedding = inputs
+    model = Predictor("cpu", esm_path=tmp_path / "absent")
+    # A small FP32 operation stands in for the frozen encoder. It reproduces
+    # the bundled embedding exactly unless a caller's autocast affects it.
+    source = torch.from_numpy(embedding.astype(np.float32))
+    identity = torch.eye(8)
+    model._encoder = lambda _: (source.view(-1, 8) @ identity).view_as(source).half().numpy()
+    cache = tmp_path / "checked.safetensors"
+    reference = Predictor("cpu").logits(chain, embedding)
+    with torch.inference_mode(), torch.autocast("cpu", dtype=torch.bfloat16):
+        model.save_embedding(chain, cache)
+        scored = model.logits(chain, embedding)
+    np.testing.assert_array_equal(scored, reference)
+    np.testing.assert_array_equal(model.logits(chain, cache), reference)
+
+
+def test_contact_network_uses_fp32_with_double_default(inputs):
+    chain, embedding = inputs
+    previous = torch.get_default_dtype()
+    try:
+        torch.set_default_dtype(torch.float64)
+        predictor = Predictor("cpu")
+        observed = predictor.logits(chain, embedding)
+        assert observed.dtype == np.float32
+    finally:
+        torch.set_default_dtype(previous)
