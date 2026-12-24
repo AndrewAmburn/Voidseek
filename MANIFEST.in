@@ -1,0 +1,7 @@
+include LICENSE README.md CITATION.cff
+recursive-include docs *.md *.png
+recursive-include tests *.py
+recursive-include src/partner_atlas/example *.md *.npy *.pdb
+recursive-include src/partner_atlas/static *.css *.html *.js
+recursive-include src/partner_atlas/weights *.safetensors
+include docs/example.csv CHANGELOG.md

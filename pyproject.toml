@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=70","wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "partner-atlas"
+version = "0.3.0"
+description = "Rank protein residues for eight classes of interaction from one structure"
+readme = "README.md"
+authors = [{name = "Jason Andrew Amburn"}]
+license = {file = "LICENSE"}
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.26,<3", "scipy>=1.11", "gemmi>=0.6.7", "safetensors>=0.4.3",
+    "torch>=2.2", "fair-esm==2.0.0"
+]
+[project.urls]
+Repository = "https://github.com/AndrewAmburn/Voidseek"
+[project.optional-dependencies]
+test = ["pytest>=8", "playwright>=1.45", "ruff>=0.9"]
+[project.scripts]
+partner-atlas = "partner_atlas.cli:main"
+[tool.setuptools.packages.find]
+where = ["src"]
+namespaces = false
+[tool.setuptools.package-data]
+partner_atlas = ["weights/*.safetensors", "example/*.pdb","example/*.npy","example/*.json","example/*.md","static/*.html", "static/*.css","static/*.js","static/*.svg"]
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+[tool.ruff]
+line-length = 100
+target-version = "py310"

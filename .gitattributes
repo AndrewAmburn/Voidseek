@@ -1,6 +1,7 @@
-*.npz binary
-*.pdb -text -whitespace
-*.csv -text
+* text=auto eol=lf
+*.npy binary
+*.safetensors binary
 *.png binary
-*.md text eol=lf
-*.py text eol=lf
+*.pdb -text
+
+*.csv -text

@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Partner Atlas · Residue contact explorer</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <svg aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V3m-5 5 5-5 5 5M4 14v4q0 3 3 3h10q3 0 3-3v-4"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 14v4q0 3 3 3h10q3 0 3-3v-4"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.3"/></symbol>
+    <symbol id="i-box" viewBox="0 0 24 24"><path d="m3 7 9-5 9 5v10l-9 5-9-5zm0 0 9 5 9-5m-9 5v10"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
+    <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5"/><path d="M2 12h5m10 0h5M12 2v5m0 10v5"/><circle cx="12" cy="12" r="1"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-protein" viewBox="0 0 24 24"><path d="M3 12c1-9 17-10 17-4s-15 3-15 9 15 5 16-4M7 5c2 7 6 11 11 15"/></symbol>
+    <symbol id="i-small_molecule" viewBox="0 0 24 24"><path d="m3 9 6-3 6 3v7l-6 3-6-3zm12 0 5-4m-5 11 5 3M6 11v3"/></symbol>
+    <symbol id="i-cofactor" viewBox="0 0 24 24"><path d="m3 9 5-3 5 3v6l-5 3-5-3zm10 0 5-3 4 6-4 6-5-3M7 6V3"/></symbol>
+    <symbol id="i-metal" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.5"/><path d="m3 3 4 4m10 0 4-4M7 17l-4 4m14-4 4 4M3 12h2m14 0h2"/></symbol>
+    <symbol id="i-peptide" viewBox="0 0 24 24"><circle cx="4" cy="15" r="2"/><circle cx="12" cy="9" r="2"/><circle cx="20" cy="15" r="2"/><path d="m6 14 4-4m4 0 4 4"/></symbol>
+    <symbol id="i-nucleic_acid" viewBox="0 0 24 24"><path d="M6 2c0 11 12 9 12 20M18 2c0 11-12 9-12 20M7 5h10M7 19h10M9 9h6M9 15h6"/></symbol>
+    <symbol id="i-carbohydrate" viewBox="0 0 24 24"><path d="M4 8h11l4 6-6 4H7zm0 0V3m3 15v3m12-7h3M15 8l3-4"/></symbol>
+    <symbol id="i-water_bridge" viewBox="0 0 24 24"><path d="M19 14a7 7 0 0 1-14 0c0-4 7-11 7-11s7 7 7 11zM8 14q0 3 3 3"/></symbol>
+  </svg>
+
+  <header>
+    <div class="frame">
+      <div class="brand">
+        <svg viewBox="0 0 40 40" aria-hidden="true">
+          <ellipse cx="20" cy="20" rx="18" ry="8" transform="rotate(-42 20 20)"/>
+          <ellipse cx="20" cy="20" rx="18" ry="8" transform="rotate(42 20 20)"/>
+          <circle cx="20" cy="20" r="3.5" fill="currentColor" stroke="none"/>
+        </svg>
+        Partner Atlas
+      </div>
+      <span class="subtitle">Residue contact explorer</span>
+      <span class="local"><i></i>Local inference</span>
+      <button id="help" class="text"><svg aria-hidden="true"><use href="#i-info"/></svg>Guide</button>
+    </div>
+  </header>
+
+  <main class="frame">
+    <section class="source" aria-label="Structure input">
+      <div class="identity">
+        <div class="meta"><span id="origin">Protein structure</span><span id="chain"></span><span id="count"></span></div>
+        <h1 id="protein">Open a structure</h1>
+      </div>
+      <div class="actions">
+        <button id="example" class="text">Load example</button>
+        <button id="drop">
+          <svg aria-hidden="true"><use href="#i-upload"/></svg>
+          <span>Drop PDB or mmCIF <b>or browse</b></span>
+        </button>
+        <input type="file" id="file" accept=".pdb,.cif,.mmcif" hidden>
+        <button id="save" class="primary" disabled><svg aria-hidden="true"><use href="#i-download"/></svg>Export</button>
+      </div>
+    </section>
+    <p id="busy" role="status" hidden></p>
+    <p id="error" role="alert" hidden></p>
+    <p id="warnings" role="status" hidden></p>
+    <noscript>Enable JavaScript to view structures or run the command-line predictor.</noscript>
+
+    <div id="results" hidden>
+      <div id="tasks" role="group" aria-label="Interaction partner"></div>
+      <label id="mobileTask">Interaction partner <select id="taskSelect"></select></label>
+
+      <div class="workspace">
+        <section class="viewer" aria-label="Structure view">
+          <div class="stage">
+            <div class="stageBar">
+              <h2><svg aria-hidden="true"><use href="#i-box"/></svg>Cα trace</h2>
+              <label>Highlight
+                <select id="highlights">
+                  <option value="0">Off</option><option value="5">Top 5</option>
+                  <option value="10" selected>Top 10</option><option value="20">Top 20</option>
+                  <option value="50">Top 50</option>
+                </select>
+              </label>
+            </div>
+            <canvas id="scene" tabindex="0" aria-label="Three-dimensional C alpha trace" aria-describedby="instructions">
+              The ranked table provides keyboard access to the same residues.
+            </canvas>
+            <div class="camera">
+              <button id="zoomIn" aria-label="Zoom in" title="Zoom in (+)"><svg aria-hidden="true"><use href="#i-plus"/></svg></button>
+              <button id="zoomOut" aria-label="Zoom out" title="Zoom out (−)"><svg aria-hidden="true"><use href="#i-minus"/></svg></button>
+              <button id="focus" aria-label="Center selected residue" title="Center selected residue"><svg aria-hidden="true"><use href="#i-target"/></svg></button>
+              <button id="fit" aria-label="Reset view" title="Reset view (Home)"><svg aria-hidden="true"><use href="#i-fit"/></svg></button>
+            </div>
+            <div class="legend">
+              <span>Lower</span><i></i><span>Higher rank</span><strong id="legendTop"></strong>
+            </div>
+          </div>
+          <div class="strip">
+            <div class="stripLabel">
+              <h2>Chain order</h2>
+              <output id="selection"></output>
+            </div>
+            <canvas id="sequence" role="slider" tabindex="0" aria-label="Residue in chain order" aria-valuemin="1" aria-valuemax="1" aria-valuenow="1"></canvas>
+            <div class="ends"><span id="first"></span><span id="last"></span></div>
+          </div>
+        </section>
+
+        <section class="rankings" aria-label="Residue rankings">
+          <div class="rankHeader">
+            <h2>Ranked residues</h2>
+            <label class="search">
+              <svg aria-hidden="true"><use href="#i-search"/></svg>
+              <input type="search" id="search" placeholder="Find residue" autocomplete="off" aria-label="Filter by amino acid or residue number">
+            </label>
+          </div>
+          <div class="scroll" id="scroll" role="region" aria-label="Residue scores" tabindex="0">
+            <table>
+              <thead>
+                <tr>
+                  <th aria-sort="ascending"><button id="rankSort">Rank</button></th>
+                  <th><button id="residueSort">Residue</button></th>
+                  <th title="Longer bars mark higher ranks. Log scaling expands differences near the top.">Rank profile</th>
+                  <th><button id="scoreSort">Logit</button></th>
+                </tr>
+              </thead>
+              <tbody id="rows"></tbody>
+            </table>
+            <p id="empty" hidden>No matching residues.</p>
+          </div>
+          <div class="rankFooter"><span id="matches"></span><button id="showSelected" class="text">Show selection</button></div>
+        </section>
+      </div>
+      <div class="notes">
+        <p id="instructions">Drag to rotate, scroll to zoom and select a residue in any view. Use arrow keys to rotate and + or − to zoom.</p>
+        <p>Logits rank residues within a partner class. They are uncalibrated.</p>
+      </div>
+      <footer><span id="model"></span><span>One chain per prediction</span></footer>
+    </div>
+  </main>
+
+  <div hidden id="dropMask">Drop one PDB or mmCIF file</div>
+  <dialog id="chainPicker" aria-labelledby="pickTitle">
+    <h2 id="pickTitle">Choose a chain</h2>
+    <p id="filename"></p>
+    <p>Each chain is scored separately. The model receives only the chain you choose.</p>
+    <form method="dialog">
+      <label>Protein chain <select id="whichChain"></select></label>
+      <div class="dialogActions">
+        <button value="cancel">Cancel</button>
+        <button value="analyze" class="primary">Run prediction</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="downloads" aria-labelledby="downloadTitle">
+    <h2 id="downloadTitle">Export results</h2>
+    <p>Data files include every residue and all eight partner classes in chain order, regardless of the current filter.</p>
+    <button id="csv">CSV <span>Raw logits</span></button>
+    <button id="json">JSON <span>Structure, model and scores</span></button>
+    <button id="png">PNG <span>Current structure view</span></button>
+    <form class="dialogActions" method="dialog"><button>Close</button></form>
+  </dialog>
+  <dialog id="guide" aria-labelledby="guideTitle">
+    <h2 id="guideTitle">Reading a prediction</h2>
+    <h3>Choose an interaction partner</h3>
+    <p>The model ranks possible contact residues for each partner class separately. A high rank alone cannot establish whether the protein binds that partner. The logits have no shared probability scale across classes.</p>
+    <h3>Locate a residue</h3>
+    <p>The trace joins neighboring Cα atoms up to 4.5 Å apart. Teal marks higher ranks. Gold markers show the top ranks you choose, including ties. They appear over the trace so buried residues stay visible. The white ring shows the residue you select or point to. The strip follows chain order.</p>
+    <p>The table uses the original residue numbers and insertion codes. Longer bars indicate higher ranks. A logarithmic scale makes differences near the top easier to see.</p>
+    <p>Search by one-letter or three-letter code, residue number or both. Select a residue in any view. Use the arrow keys on the trace to rotate, on the strip to move along the chain or in a table row to step through ranked residues. Press Home on the trace to reset the camera.</p>
+    <h3>Score your own structure</h3>
+    <p>Drop a PDB or mmCIF file of up to 32 MiB. Select one protein chain of up to 2,048 sequence residues. For longer chains, use the command line. Prediction requires the ESM-2 weights on this computer. The bundled example opens without them.</p>
+    <form class="dialogActions" method="dialog"><button class="primary">Done</button></form>
+  </dialog>
+</body>
+</html>

@@ -1,43 +1,65 @@
-name: Inference and reproducibility
-on: [push, pull_request]
+name: Test and package
+on:
+  push:
+    branches: [main, release/partner-atlas-0.3.0]
+  pull_request:
 permissions:
   contents: read
+env:
+  OMP_NUM_THREADS: '2'
+  OPENBLAS_NUM_THREADS: '1'
 jobs:
-  verify:
+  package:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      OPENBLAS_NUM_THREADS: '1'
-      OMP_NUM_THREADS: '1'
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.10', '3.12']
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: ${{ matrix.python }}
           cache: pip
-      - run: python -m pip install -r requirements-figures.txt
+          cache-dependency-path: pyproject.toml
+      - run: python -m pip install build pytest playwright
       - run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-      - run: python -m unittest discover -s tests -v
-      - run: python reproduce.py
-      - run: python analysis/check.py
-      - run: python render_figures.py
-      - run: python prepare.py examples/Q7WY78.pdb --chain A --out outputs/prepared
-      - run: python voidseek.py examples/Q7WY78.pdb --out outputs/check
-  explorer:
+      - run: python -m build
+      - run: python -m pip install dist/*.whl
+      - run: python -m pytest -q
+      - run: partner-atlas example --device cpu --out outputs/example.csv
+      - if: matrix.python == '3.12'
+        run: |
+          python -m playwright install --with-deps chromium
+          python tests/browser.py
+      - uses: actions/upload-artifact@v4
+        if: matrix.python == '3.12'
+        with:
+          name: partner-atlas-dist
+          path: dist/
+          if-no-files-found: error
+  release:
+    needs: package
+    if: github.repository == 'AndrewAmburn/Voidseek' && github.ref == 'refs/heads/main' && github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release Partner Atlas 0.3.0')
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    env:
-      OPENBLAS_NUM_THREADS: '1'
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/download-artifact@v4
         with:
-          python-version: '3.12'
-          cache: pip
-      - run: python -m pip install -r requirements.txt playwright
-      - run: python -m playwright install --with-deps chromium
-      - run: python tests/explorer.py
+          name: partner-atlas-dist
+          path: dist/
+      - name: Publish the tested archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          (cd dist && sha256sum *.whl *.tar.gz > SHA256SUMS)
+          gh release create v0.3.0 --target "$GITHUB_SHA" --title "Partner Atlas 0.3.0 · Eight-class contact prediction" --notes-file CHANGELOG.md dist/*.whl dist/*.tar.gz dist/SHA256SUMS

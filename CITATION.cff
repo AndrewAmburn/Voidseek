@@ -1,10 +1,10 @@
 cff-version: 1.2.0
-message: "Please cite this software if you use Voidseek."
-title: "Voidseek: Learning protein representations from negative space"
+message: "Please cite this software and specify the version used."
+title: "Partner Atlas"
+type: software
 authors:
   - family-names: Amburn
     given-names: Jason Andrew
+version: 0.3.0
 repository-code: "https://github.com/AndrewAmburn/Voidseek"
-version: 0.2.0
 license: MIT
-type: software

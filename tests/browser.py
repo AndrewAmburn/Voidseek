@@ -1,0 +1,110 @@
+"""Independent Chromium check. Run after installing playwright and its browser."""
+
+import argparse
+import csv
+import json
+import threading
+from pathlib import Path
+
+import torch
+from playwright.sync_api import expect, sync_playwright
+
+from partner_atlas import TASKS, Predictor
+from partner_atlas.report import EXAMPLE
+from partner_atlas.server import Viewer
+
+
+def exercise(server, options):
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(viewport={"width": 1440, "height": 970}, accept_downloads=True)
+        errors, unexpected = [], []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.on(
+            "request",
+            lambda r: (
+                unexpected.append(r.url)
+                if not r.url.startswith((server.origin + "/", "blob:", "data:"))
+                else None
+            ),
+        )
+        page.goto(server.origin, wait_until="networkidle")
+        page.locator("#rows tr").first.wait_for(timeout=30000)
+        expect(page.locator("#tasks button")).to_have_count(8)
+        page.evaluate("document.fonts.ready")
+        if options.capture:
+            page.wait_for_timeout(800)
+            page.screenshot(path=str(options.capture), full_page=True)
+        for task in TASKS:
+            button = page.locator(f'#tasks button[data-task="{task}"]')
+            button.click()
+            expect(button).to_have_attribute("aria-pressed", "true")
+        page.locator("#search").fill("322")
+        expect(page.locator("#rows tr").first).to_be_visible()
+        page.locator("#search").fill("")
+        page.locator("#rows tr").first.click()
+        for kind in ("csv", "json", "png"):
+            page.locator("#save").click()
+            with page.expect_download() as item:
+                page.locator("#" + kind).click()
+            path = item.value.path()
+            if kind == "csv":
+                with path.open(encoding="utf-8-sig") as stream:
+                    table = list(csv.reader(stream))
+                assert len(table) == 323 and table[0][-8:] == list(TASKS)
+            if kind == "json":
+                assert len(json.loads(path.read_text())["residues"]) == 322
+            if kind == "png":
+                assert path.read_bytes()[:4] == b"\x89PNG"
+        page.locator("#file").set_input_files(
+            {"name": "bad.cif", "mimeType": "application/octet-stream", "buffer": b"bad"}
+        )
+        expect(page.locator("#error")).to_be_visible()
+        expect(page.locator("#rows tr").first).to_be_visible()
+        atoms = [
+            r for r in (EXAMPLE / "Q7WY78.pdb").read_text().splitlines() if r.startswith("ATOM")
+        ]
+        data = "\n".join(atoms + ["TER"] + [r[:21] + "B" + r[22:] for r in atoms] + ["END", ""])
+        page.locator("#file").set_input_files(
+            {"name": "two.pdb", "mimeType": "application/octet-stream", "buffer": data.encode()}
+        )
+        expect(page.locator("#chainPicker")).to_be_visible()
+        page.select_option("#whichChain", "B")
+        with page.expect_response(
+            lambda r: "/api/predict?chain=B" in r.url, timeout=90000
+        ) as response:
+            page.locator('#chainPicker [value="analyze"]').click()
+        if options.esm_path:
+            assert response.value.ok, response.value.text()
+            result = response.value.json()
+            assert result["chain"] == "B" and len(result["residues"]) == 322
+        else:
+            assert response.value.status == 422 and "fetch" in response.value.json()["error"]
+        page.set_viewport_size({"width": 390, "height": 844})
+        expect(page.locator("#taskSelect")).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        browser.close()
+        assert not errors, errors
+        assert not unexpected, unexpected
+
+
+def main():
+    cli = argparse.ArgumentParser()
+    cli.add_argument("--capture", type=Path)
+    cli.add_argument("--esm-path", type=Path)
+    args = cli.parse_args()
+    torch.set_num_threads(2)
+    model = Predictor("cpu", esm_path=args.esm_path or Path("deliberately-absent/esm.safetensors"))
+    with Viewer(model) as server:
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            exercise(server, args)
+        finally:
+            server.shutdown()
+            worker.join()
+    print("Browser checks passed")
+
+
+if __name__ == "__main__":
+    main()
