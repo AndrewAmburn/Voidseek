@@ -38,7 +38,7 @@ def _nearest(tree, points, k):
 
 
 def _backbone(chain, xyz):
-    """Return Cα, Cβ and an orthonormal frame with the Cα–C bond as x-axis."""
+    """Return Cα, Cβ and local axes. Leave unavailable directions at zero."""
 
     def coordinates(name, fallback):
         mask = chain.names == name
@@ -47,8 +47,16 @@ def _backbone(chain, xyz):
         return result
 
     ca = xyz[chain.names == b"CA"]
-    nitrogen = coordinates(b"N", ca - _unit(ca - np.roll(ca, 1, axis=0)))
-    carbon = coordinates(b"C", ca + _unit(np.roll(ca, -1, axis=0) - ca))
+    # A neighboring Cα can approximate a missing N or C direction only along
+    # a continuous peptide segment. Never wrap the chain at either terminus.
+    step = np.diff(ca, axis=0)
+    connected = (np.diff(chain.positions) == 1) & (np.linalg.norm(step, axis=1) <= 4.5)
+    directions = _unit(step) * connected[:, None]
+    n_fallback, c_fallback = ca.copy(), ca.copy()
+    n_fallback[1:] -= directions
+    c_fallback[:-1] += directions
+    nitrogen = coordinates(b"N", n_fallback)
+    carbon = coordinates(b"C", c_fallback)
     delta, offset = ca - nitrogen, carbon - ca
     pseudo = ca - 0.58273431 * np.cross(delta, offset) + 0.56802827 * delta - 0.54067466 * offset
     cb = coordinates(b"CB", pseudo)

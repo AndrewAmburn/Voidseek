@@ -9,7 +9,7 @@ python -m pytest -q
 python tests/browser.py
 ```
 
-The default tests run offline after dependency installation. They exercise parsing, reference logits, rigid transforms with regenerated graphs, the CLI, safe file handling and loopback requests. The browser check opens the local site in headless Chromium, switches tasks, selects residues, checks downloads and tests invalid input and chain selection. One encoder test is skipped unless its weights are available.
+The default tests run offline after dependency installation. They exercise parsing, incomplete backbones, reference logits, rigid transforms with regenerated graphs, the CLI, file handling and loopback requests. The browser check opens the local site in headless Chromium, switches tasks, selects overlapping residues, checks filenames and downloads, and tests invalid input and chain selection. One encoder test is skipped unless its weights are available.
 
 To compare the full sequence encoder against the cached example, download the encoder once and set its path. On a Unix-like host, run
 

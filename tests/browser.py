@@ -14,6 +14,66 @@ from partner_atlas.report import EXAMPLE
 from partner_atlas.server import Viewer
 
 
+def download(page, kind):
+    page.locator("#save").click()
+    with page.expect_download() as item:
+        page.locator("#" + kind).click()
+    return item.value.path()
+
+
+def check_local_uploads(page, example):
+    # Reuse the offline report to exercise successful uploads without ESM-2.
+    # Make Lys19 coincide with the gold Arg219 marker in every projection.
+    example["residues"][18]["ca"] = example["residues"][218]["ca"]
+    transport_names = []
+
+    def predict(route):
+        name = route.request.headers["x-filename"]
+        transport_names.append(name)
+        route.fulfill(json={**example, "name": name})
+
+    page.route("**/api/predict?chain=A", predict)
+    structure = (EXAMPLE / "Q7WY78.pdb").read_bytes()
+    expect(page.locator("#save")).to_be_enabled()
+    for name in ("run α.pdb", "run β.pdb", "=run, γ.pdb"):
+        page.locator("#file").set_input_files(
+            {"name": name, "mimeType": "application/octet-stream", "buffer": structure}
+        )
+        expect(page.locator("#protein")).to_have_text(name)
+        assert json.loads(download(page, "json").read_text(encoding="utf-8"))["name"] == name
+        with download(page, "csv").open(encoding="utf-8-sig", newline="") as stream:
+            expected = "'" + name if name.startswith("=") else name
+            assert {row["structure"] for row in csv.DictReader(stream)} == {expected}
+    assert transport_names == ["run__.pdb", "run__.pdb", "_run___.pdb"]
+
+    page.locator('#rows tr[data-index="18"] button').click()
+    page.locator("#focus").click()
+    page.evaluate("() => new Promise(requestAnimationFrame)")
+    box = page.locator("#scene").bounding_box()
+    x, y = box["x"] + box["width"] / 2 - 15, box["y"] + box["height"] / 2
+    page.mouse.move(x, y)
+    expect(page.locator("#selection")).to_contain_text("Lys 19")
+    page.mouse.down()
+    page.mouse.move(x + 2, y)
+    page.mouse.up()
+    expect(page.locator("#sequence")).to_have_attribute("aria-valuenow", "19")
+
+    # The larger gold marker is exposed just beyond the selected marker.
+    # Dragging from there rotates without changing the selection.
+    page.mouse.move(x + 8, y)
+    expect(page.locator("#selection")).to_contain_text("Arg 219")
+    page.mouse.down()
+    page.mouse.move(x + 35, y + 20)
+    page.mouse.up()
+    expect(page.locator("#sequence")).to_have_attribute("aria-valuenow", "19")
+    # A small movement back into the overlap still selects the pressed marker.
+    page.mouse.move(x + 8, y)
+    page.mouse.down()
+    page.mouse.move(x + 6, y)
+    page.mouse.up()
+    expect(page.locator("#sequence")).to_have_attribute("aria-valuenow", "219")
+
+
 def exercise(server, options):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
@@ -43,19 +103,12 @@ def exercise(server, options):
         expect(page.locator("#rows tr").first).to_be_visible()
         page.locator("#search").fill("")
         page.locator("#rows tr").first.click()
-        for kind in ("csv", "json", "png"):
-            page.locator("#save").click()
-            with page.expect_download() as item:
-                page.locator("#" + kind).click()
-            path = item.value.path()
-            if kind == "csv":
-                with path.open(encoding="utf-8-sig") as stream:
-                    table = list(csv.reader(stream))
-                assert len(table) == 323 and table[0][-8:] == list(TASKS)
-            if kind == "json":
-                assert len(json.loads(path.read_text())["residues"]) == 322
-            if kind == "png":
-                assert path.read_bytes()[:4] == b"\x89PNG"
+        with download(page, "csv").open(encoding="utf-8-sig") as stream:
+            table = list(csv.reader(stream))
+        assert len(table) == 323 and table[0][-8:] == list(TASKS)
+        example = json.loads(download(page, "json").read_text(encoding="utf-8"))
+        assert len(example["residues"]) == 322
+        assert download(page, "png").read_bytes()[:4] == b"\x89PNG"
         page.locator("#file").set_input_files(
             {"name": "bad.cif", "mimeType": "application/octet-stream", "buffer": b"bad"}
         )
@@ -80,6 +133,7 @@ def exercise(server, options):
             assert result["chain"] == "B" and len(result["residues"]) == 322
         else:
             assert response.value.status == 422 and "fetch" in response.value.json()["error"]
+        check_local_uploads(page, example)
         page.set_viewport_size({"width": 390, "height": 844})
         expect(page.locator("#taskSelect")).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")

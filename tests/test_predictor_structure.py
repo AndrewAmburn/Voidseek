@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from partner_atlas import read_chains
-from partner_atlas._features import features
+from partner_atlas._features import _backbone, features
 
 
 @pytest.fixture(scope="module")
@@ -42,6 +42,42 @@ def test_pdb_and_mmcif_preserve_features(source, tmp_path):
     assert left.keys() == right.keys()
     for name in left:
         np.testing.assert_array_equal(left[name], right[name], err_msg=name)
+
+
+@pytest.mark.parametrize("number,atom,other", [(1, "N", 12), (12, "C", 1), (8, "N", 6)])
+def test_incomplete_frames_do_not_span_chain_ends_or_gaps(segment, tmp_path, number, atom, other):
+    lines = [
+        line
+        for line in segment
+        if not (int(line[22:26]) == number and line[12:16].strip() == atom)
+        and not (number == 8 and int(line[22:26]) == 7)
+    ]
+    file = tmp_path / "incomplete.pdb"
+    file.write_text("\n".join([*lines, "END", ""]))
+    chain = read_chains(file)[0]
+    target = chain.numbers.index(number)
+    remote = chain.numbers.index(other)
+    xyz = chain.xyz.astype(float)
+    _, cb, frame = _backbone(chain, xyz)
+    xyz[chain.parents == remote] += [11.0, 17.0, -23.0]
+    _, cb_new, frame_new = _backbone(chain, xyz)
+    np.testing.assert_array_equal(frame_new[target], frame[target])
+    np.testing.assert_array_equal(cb_new[target], cb[target])
+    assert any("Backbone N or C" in text for text in chain.input_warnings)
+    assert all(np.isfinite(v).all() for v in features(chain).values())
+
+
+def test_ca_trace_carries_warning(source, tmp_path):
+    lines = [
+        line
+        for line in source.read_text().splitlines()
+        if line.startswith("ATOM") and line[12:16].strip() == "CA"
+    ]
+    file = tmp_path / "trace.pdb"
+    file.write_text("\n".join([*lines, "END", ""]))
+    chain = read_chains(file)[0]
+    assert any("Only Cα atoms" in text for text in chain.input_warnings)
+    assert read_chains(source)[0].input_warnings == []
 
 
 def test_split_chains_ignore_heteroatoms_and_other_models(segment, tmp_path):

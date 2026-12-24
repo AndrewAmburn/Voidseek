@@ -48,6 +48,8 @@ partner-atlas serve --no-browser --port 8123
 
 Use a fresh output path. Omitting `--chain` scores all eligible chains independently. Select `--device cuda` with a CUDA-enabled PyTorch installation. The default chooses CUDA when available and CPU otherwise. Long sequences can require substantial memory. The CLI uses full sequences without automatic truncation.
 
+Use a structure with resolved backbone and side-chain atoms. The viewer, JSON report and CLI flag incomplete backbone geometry and Cα-only traces. In Python, inspect `chain.input_warnings` after `read_chains`. A missing backbone atom near a chain end or break can change local rankings. For these inputs, regenerate scores with version 0.3.2 or later.
+
 ## Read the output
 
 | Column | Residues ranked for |

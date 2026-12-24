@@ -280,7 +280,10 @@ async function load(file) {
     if (chain === null) return;
     message("busy", "Scoring " + file.name + ", chain " + (chain || "(blank)") +
       " locally. ESM-2 may take several minutes on the CPU. Keep this page open.");
-    show(await request("/api/predict?chain=" + encodeURIComponent(chain), file), false);
+    const report = await request("/api/predict?chain=" + encodeURIComponent(chain), file);
+    // The ASCII-only transport name can collapse distinct local filenames.
+    report.name = file.name;
+    show(report, false);
   } catch (error) {
     message("error", error.message + (result ? " The previous structure is still displayed." : ""));
   } finally {

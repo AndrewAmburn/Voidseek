@@ -43,6 +43,31 @@ class Chain:
         """Observed alpha-carbon coordinates in input order (ångströms)."""
         return self.xyz[self.names == b"CA"]
 
+    @property
+    def input_warnings(self) -> list[str]:
+        """Describe gaps in the sequence or coordinates used for scoring."""
+        notes = []
+        if not self.has_full_sequence:
+            notes.append("Polymer sequence unavailable. ESM-2 used the observed residues only.")
+        elif len(self.sequence) != len(self):
+            notes.append("ESM-2 used the polymer sequence. Only observed residues are scored.")
+        if len(self.xyz) == len(self):
+            notes.append(
+                "Only Cα atoms are present. The model relies on side chains and backbone "
+                "geometry. Use a structure with complete heavy atoms for reliable ranking."
+            )
+        else:
+            complete = (
+                np.bincount(self.parents[np.isin(self.names, [b"N", b"C"])], minlength=len(self))
+                == 2
+            )
+            if not complete.all():
+                notes.append(
+                    f"Backbone N or C atoms are missing at {int((~complete).sum())} of "
+                    f"{len(self)} observed residues. Local geometry there is approximate."
+                )
+        return notes
+
 
 def _letter(name: str) -> str:
     # Gemmi uses lowercase for the parent amino acid of a modification.

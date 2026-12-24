@@ -5,6 +5,6 @@ type: software
 authors:
   - family-names: Amburn
     given-names: Jason Andrew
-version: 0.3.1
+version: 0.3.2
 repository-code: "https://github.com/AndrewAmburn/Voidseek"
 license: MIT

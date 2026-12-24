@@ -28,11 +28,6 @@ LABELS = {
 def score(predictor: Predictor, chain, name: str, embedding=None) -> dict:
     """Report uncalibrated logits in observed residue order."""
     rows = predictor.predict_chain(chain, embedding=embedding)
-    warnings = []
-    if not chain.has_full_sequence:
-        warnings.append("Polymer sequence unavailable. ESM-2 used the observed residues only.")
-    elif len(chain.sequence) != len(chain):
-        warnings.append("ESM-2 used the polymer sequence. Only observed residues are scored.")
     return {
         "name": name,
         "model": MODEL_ID,
@@ -51,7 +46,7 @@ def score(predictor: Predictor, chain, name: str, embedding=None) -> dict:
             }
             for r in rows
         ],
-        "warnings": warnings,
+        "warnings": chain.input_warnings,
     }
 
 

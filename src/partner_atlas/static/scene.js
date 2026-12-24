@@ -320,13 +320,16 @@ export class StructureView {
   pick(event) {
     const bounds = this.canvas.getBoundingClientRect();
     const x = event.clientX - bounds.left, y = event.clientY - bounds.top;
+    // The marker under the white ring is drawn last, even above gold markers.
+    const marker = this.projected[this.hovered ?? this.selected];
+    if (marker && Math.hypot(marker.x - x, marker.y - y) <= marker.radius) return marker.i;
     let best = null, nearest = Infinity;
     for (const p of this.projected) {
       const d = Math.hypot(p.x - x, p.y - y);
       if (d > p.radius + (event.pointerType === "touch" ? 11 : 5)) continue;
       // Prefer a foreground atom when the pointer is inside multiple circles.
       const cost = d <= p.radius ? -2 - p.z - (this.styles[p.i].top ? 3 : 0) : d - p.radius;
-      if (cost < nearest) {
+      if (cost <= nearest) {
         nearest = cost;
         best = p.i;
       }
@@ -339,25 +342,33 @@ export class StructureView {
     canvas.addEventListener("pointerdown", e => {
       if (e.button !== 0 || this.drag) return;
       canvas.setPointerCapture(e.pointerId);
-      this.drag = {id: e.pointerId, x: e.clientX, y: e.clientY, moved: false};
-      this.hover(null);
+      // Commit the marker seen at press time only if this stays a click.
+      this.drag = {id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, picked: this.pick(e)};
+      this.hover(this.drag.picked);
     });
     canvas.addEventListener("pointermove", e => {
       if (!this.drag) return this.hover(this.pick(e));
       if (e.pointerId !== this.drag.id) return;
       const dx = e.clientX - this.drag.x, dy = e.clientY - this.drag.y;
-      if (!this.drag.moved && Math.hypot(dx, dy) < 3) return;
-      this.drag = {id: e.pointerId, x: e.clientX, y: e.clientY, moved: true};
+      if (!this.drag.moved) {
+        if (Math.hypot(dx, dy) < 3) return;
+        this.drag.moved = true;
+        this.hover(null);
+      }
+      this.drag.x = e.clientX;
+      this.drag.y = e.clientY;
       this.rotate(dx * .011, -dy * .011);
     });
     canvas.addEventListener("pointerup", e => {
       if (this.drag?.id !== e.pointerId) return;
-      const picked = !this.drag.moved ? this.pick(e) : null;
+      const {picked, moved} = this.drag;
       this.drag = null;
-      if (picked !== null) this.select(picked);
+      if (!moved && picked !== null) this.select(picked);
     });
     canvas.addEventListener("lostpointercapture", e => {
-      if (e.pointerId === this.drag?.id) this.drag = null;
+      if (e.pointerId !== this.drag?.id) return;
+      this.drag = null;
+      this.hover(null);
     });
     canvas.addEventListener("pointerleave", () => this.hover(null));
     canvas.addEventListener("wheel", e => {

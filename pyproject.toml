@@ -1,14 +1,15 @@
 [build-system]
-requires = ["setuptools>=70","wheel"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "partner-atlas"
-version = "0.3.1"
+version = "0.3.2"
 description = "Rank protein residues for eight classes of interaction from one structure"
 readme = "README.md"
 authors = [{name = "Jason Andrew Amburn"}]
-license = {file = "LICENSE"}
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = [
     "numpy>=1.26,<3", "scipy>=1.11", "gemmi>=0.7.3", "safetensors>=0.4.3",
@@ -20,6 +21,8 @@ Repository = "https://github.com/AndrewAmburn/Voidseek"
 test = ["pytest>=8", "playwright>=1.45", "ruff>=0.9"]
 [project.scripts]
 partner-atlas = "partner_atlas.cli:main"
+[tool.setuptools]
+include-package-data = false
 [tool.setuptools.packages.find]
 where = ["src"]
 namespaces = false

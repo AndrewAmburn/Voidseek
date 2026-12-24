@@ -1,3 +1,11 @@
+# Partner Atlas 0.3.2
+
+- Clicks on overlapping residue markers follow the visible highlight. Selecting a residue and then clicking its marker keeps the same residue selected.
+- Browser reports preserve the original upload name, including spaces and Unicode characters. CSV exports still protect spreadsheet cells.
+- Missing backbone atoms no longer cause the local coordinate frame to wrap between chain ends or cross a gap. The viewer, CLI and JSON reports flag incomplete backbone geometry.
+
+If a backbone N or C atom was missing beside a chain break or terminus, rerun that prediction. The trained weights and bundled example are unchanged.
+
 # Partner Atlas 0.3.1
 
 The mmCIF reader now uses the deposited canonical polymer sequence for ESM-2 when available. It retains modified residues declared as part of a protein chain even when the local residue table does not recognize them. Free ligands remain excluded.
